@@ -1,0 +1,71 @@
+{
+  "name": "crypto-ai-sdk-tools",
+  "version": "0.1.0",
+  "description": "Read-only Vercel AI SDK toolset for live Hyperliquid perpetuals and multi-exchange crypto market data across 10 major exchanges in TypeScript.",
+  "type": "module",
+  "license": "MIT",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "demo": "node dist/demo.js"
+  },
+  "keywords": [
+    "vercel-ai-sdk",
+    "ai-sdk",
+    "ai-agents",
+    "crypto",
+    "hyperliquid",
+    "binance",
+    "bybit",
+    "okx",
+    "bitget",
+    "kucoin",
+    "gateio",
+    "coinbase",
+    "kraken",
+    "htx",
+    "orderbook",
+    "funding-rate",
+    "typescript"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "ai": "^7.1.15",
+    "@siebly/hyperliquid-api": "^1.0.5",
+    "binance": "^3.7.0",
+    "bybit-api": "^4.9.0",
+    "okx-api": "^3.2.11",
+    "bitget-api": "^3.3.0",
+    "kucoin-api": "^2.7.0",
+    "gateio-api": "^1.7.0",
+    "coinbase-api": "^1.4.0",
+    "@siebly/kraken-api": "^1.2.0",
+    "@siebly/htx-api": "^1.1.0",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.8.0"
+  },
+  "files": [
+    "dist"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/harbourlark/crypto-ai-sdk-tools.git"
+  },
+  "homepage": "https://github.com/harbourlark/crypto-ai-sdk-tools#readme",
+  "bugs": {
+    "url": "https://github.com/harbourlark/crypto-ai-sdk-tools/issues"
+  }
+}
