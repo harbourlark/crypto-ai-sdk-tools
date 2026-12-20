@@ -13,6 +13,18 @@ export const ALL_EXCHANGES = [
 
 export type ExchangeId = (typeof ALL_EXCHANGES)[number];
 
+export interface CryptoMarketToolsOptions {
+  /**
+   * Default subset of exchanges queried by getCrossExchangeQuotes when the
+   * caller does not specify an exchanges array. Defaults to all 10 exchanges.
+   */
+  exchanges?: readonly ExchangeId[];
+  /**
+   * Per-exchange request timeout in milliseconds. Defaults to 10000 ms.
+   */
+  timeoutMs?: number;
+}
+
 export interface ExchangeDescriptor {
   id: ExchangeId;
   name: string;

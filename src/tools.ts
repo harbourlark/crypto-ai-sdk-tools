@@ -1,6 +1,7 @@
 import { tool } from "ai";
 import { z } from "zod";
 import {
+  DEFAULT_TIMEOUT_MS,
   EXCHANGE_DESCRIPTORS,
   fetchExchangeOrderBook,
   fetchHyperliquidAccountSummary,
@@ -9,7 +10,11 @@ import {
   normalizeBase,
 } from "./exchanges.js";
 import { bookToQuote, summarizeDepth } from "./metrics.js";
-import { ALL_EXCHANGES, type ExchangeId } from "./types.js";
+import {
+  ALL_EXCHANGES,
+  type CryptoMarketToolsOptions,
+  type ExchangeId,
+} from "./types.js";
 
 const exchangeEnum = z.enum(ALL_EXCHANGES);
 
@@ -30,209 +35,236 @@ const candleIntervalEnum = z.enum([
   "1M",
 ]);
 
-export const listSupportedExchangesTool = tool({
-  description:
-    "List all 10 supported crypto exchanges, their symbol formats, SDK packages, and read-only market data capabilities.",
-  inputSchema: z.object({}),
-  execute: async () => ({
-    count: EXCHANGE_DESCRIPTORS.length,
-    exchanges: EXCHANGE_DESCRIPTORS,
-  }),
-});
+function dedupeExchanges(exchanges: readonly ExchangeId[]): ExchangeId[] {
+  return Array.from(new Set(exchanges));
+}
 
-export const getCrossExchangeQuotesTool = tool({
-  description:
-    "Fetch and compare live top-of-book bid, ask, mid-price, and spread in basis points across up to 10 crypto exchanges (Hyperliquid, Binance, Bybit, OKX, Bitget, KuCoin, Gate.io, Coinbase, Kraken, and HTX).",
-  inputSchema: z.object({
-    symbol: z
-      .string()
-      .default("BTC")
-      .describe("Base asset symbol such as BTC, ETH, or SOL."),
-    exchanges: z
-      .array(exchangeEnum)
-      .optional()
-      .describe("Optional subset of exchanges to query. Defaults to all 10."),
-  }),
-  execute: async ({ symbol, exchanges }) => {
-    const base = normalizeBase(symbol);
-    const targets: readonly ExchangeId[] =
-      exchanges && exchanges.length > 0 ? exchanges : ALL_EXCHANGES;
+export function createCryptoMarketTools(options: CryptoMarketToolsOptions = {}) {
+  const defaultExchanges: readonly ExchangeId[] =
+    options.exchanges && options.exchanges.length > 0
+      ? dedupeExchanges(options.exchanges)
+      : ALL_EXCHANGES;
+  const timeoutMs =
+    options.timeoutMs !== undefined && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+      ? options.timeoutMs
+      : DEFAULT_TIMEOUT_MS;
 
-    const settled = await Promise.allSettled(
-      targets.map((ex) => fetchExchangeOrderBook(ex, base, 20)),
-    );
+  const listSupportedExchanges = tool({
+    description:
+      "List all 10 supported crypto exchanges, their symbol formats, SDK packages, and read-only market data capabilities.",
+    inputSchema: z.object({}),
+    execute: async () => ({
+      count: EXCHANGE_DESCRIPTORS.length,
+      defaultExchanges,
+      exchanges: EXCHANGE_DESCRIPTORS,
+    }),
+  });
 
-    const quotes = [];
-    const errors: Array<{ exchange: ExchangeId; error: string }> = [];
+  const getCrossExchangeQuotes = tool({
+    description:
+      "Fetch and compare live top-of-book bid, ask, mid-price, and spread in basis points across up to 10 crypto exchanges (Hyperliquid, Binance, Bybit, OKX, Bitget, KuCoin, Gate.io, Coinbase, Kraken, and HTX).",
+    inputSchema: z.object({
+      symbol: z
+        .string()
+        .default("BTC")
+        .describe("Base asset symbol such as BTC, ETH, or SOL."),
+      exchanges: z
+        .array(exchangeEnum)
+        .optional()
+        .describe("Optional subset of exchanges to query. Defaults to all configured exchanges."),
+    }),
+    execute: async ({ symbol, exchanges }) => {
+      const base = normalizeBase(symbol);
+      const targets: readonly ExchangeId[] =
+        exchanges && exchanges.length > 0
+          ? dedupeExchanges(exchanges)
+          : defaultExchanges;
 
-    for (let i = 0; i < settled.length; i++) {
-      const outcome = settled[i];
-      const ex = targets[i];
-      if (!outcome || !ex) continue;
-      if (outcome.status === "fulfilled") {
-        quotes.push(bookToQuote(outcome.value));
-      } else {
-        errors.push({
-          exchange: ex,
-          error:
-            outcome.reason instanceof Error
-              ? outcome.reason.message
-              : String(outcome.reason),
-        });
+      const settled = await Promise.allSettled(
+        targets.map((ex) => fetchExchangeOrderBook(ex, base, 20, timeoutMs)),
+      );
+
+      const quotes = [];
+      const errors: Array<{ exchange: ExchangeId; error: string }> = [];
+
+      for (let i = 0; i < settled.length; i++) {
+        const outcome = settled[i];
+        const ex = targets[i];
+        if (!outcome || !ex) continue;
+        if (outcome.status === "fulfilled") {
+          quotes.push(bookToQuote(outcome.value));
+        } else {
+          errors.push({
+            exchange: ex,
+            error:
+              outcome.reason instanceof Error
+                ? outcome.reason.message
+                : String(outcome.reason),
+          });
+        }
       }
-    }
 
-    quotes.sort((a, b) => a.spreadBps - b.spreadBps);
+      quotes.sort((a, b) => a.spreadBps - b.spreadBps);
 
-    const mids = quotes.map((q) => q.midPrice).filter((p) => p > 0);
-    const minMid = mids.length > 0 ? Math.min(...mids) : null;
-    const maxMid = mids.length > 0 ? Math.max(...mids) : null;
-    const crossVenueDispersionBps =
-      minMid && maxMid && minMid > 0
-        ? Math.round(((maxMid - minMid) / minMid) * 10_000 * 100) / 100
-        : null;
+      const mids = quotes.map((q) => q.midPrice).filter((p) => p > 0);
+      const minMid = mids.length > 0 ? Math.min(...mids) : null;
+      const maxMid = mids.length > 0 ? Math.max(...mids) : null;
+      const crossVenueDispersionBps =
+        minMid && maxMid && minMid > 0
+          ? Math.round(((maxMid - minMid) / minMid) * 10_000 * 100) / 100
+          : null;
 
-    return {
-      symbol: base,
-      queriedExchanges: targets.length,
-      succeededCount: quotes.length,
-      crossVenueDispersionBps,
-      quotes,
-      errors,
-    };
-  },
-});
+      return {
+        symbol: base,
+        queriedExchanges: targets.length,
+        succeededCount: quotes.length,
+        crossVenueDispersionBps,
+        quotes,
+        errors,
+      };
+    },
+  });
 
-export const getOrderBookDepthTool = tool({
-  description:
-    "Measure live L2 order book depth within a basis-point band and estimate buy/sell execution slippage in basis points for a given USD notional order size on one of the 10 supported exchanges.",
-  inputSchema: z.object({
-    exchange: exchangeEnum.default("hyperliquid"),
-    symbol: z
-      .string()
-      .default("BTC")
-      .describe("Base asset symbol such as BTC, ETH, or SOL."),
-    bandBps: z
-      .number()
-      .positive()
-      .max(500)
-      .default(10)
-      .describe("Basis-point distance from mid-price used to sum bid/ask depth."),
-    notionalUsd: z
-      .number()
-      .positive()
-      .default(25_000)
-      .describe("USD notional order size for buy/sell slippage estimates."),
-    depth: z
-      .number()
-      .int()
-      .min(10)
-      .max(200)
-      .default(50)
-      .describe("Number of order book levels to request where supported."),
-  }),
-  execute: async ({ exchange, symbol, bandBps, notionalUsd, depth }) => {
-    const book = await fetchExchangeOrderBook(exchange, symbol, depth);
-    return {
-      bandBps,
-      notionalUsd,
-      summary: summarizeDepth(book, bandBps, notionalUsd),
-    };
-  },
-});
+  const getOrderBookDepth = tool({
+    description:
+      "Measure live L2 order book depth within a basis-point band and estimate buy/sell execution slippage in basis points for a given USD notional order size on one of the 10 supported exchanges.",
+    inputSchema: z.object({
+      exchange: exchangeEnum.default("hyperliquid"),
+      symbol: z
+        .string()
+        .default("BTC")
+        .describe("Base asset symbol such as BTC, ETH, or SOL."),
+      bandBps: z
+        .number()
+        .positive()
+        .max(500)
+        .default(10)
+        .describe("Basis-point distance from mid-price used to sum bid/ask depth."),
+      notionalUsd: z
+        .number()
+        .positive()
+        .default(25_000)
+        .describe("USD notional order size for buy/sell slippage estimates."),
+      depth: z
+        .number()
+        .int()
+        .min(10)
+        .max(200)
+        .default(50)
+        .describe("Number of order book levels to request where supported."),
+    }),
+    execute: async ({ exchange, symbol, bandBps, notionalUsd, depth }) => {
+      const book = await fetchExchangeOrderBook(exchange, symbol, depth, timeoutMs);
+      return {
+        bandBps,
+        notionalUsd,
+        summary: summarizeDepth(book, bandBps, notionalUsd),
+      };
+    },
+  });
 
-export const getHyperliquidPerpSnapshotTool = tool({
-  description:
-    "Fetch live Hyperliquid perpetual futures mark/oracle/mid prices, 1-hour and annualised funding rates, open interest, and 24-hour notional volume.",
-  inputSchema: z.object({
-    coins: z
-      .array(z.string())
-      .optional()
-      .describe("Optional list of coin tickers such as ['BTC', 'ETH', 'SOL']."),
-    limit: z
-      .number()
-      .int()
-      .min(1)
-      .max(50)
-      .default(10)
-      .describe("Maximum number of markets sorted by 24h notional volume."),
-  }),
-  execute: async ({ coins, limit }) => {
-    const markets = await fetchHyperliquidPerps(coins, limit);
-    return {
-      exchange: "hyperliquid" as const,
-      count: markets.length,
-      markets,
-    };
-  },
-});
+  const getHyperliquidPerpSnapshot = tool({
+    description:
+      "Fetch live Hyperliquid perpetual futures mark/oracle/mid prices, 1-hour and annualised funding rates, open interest, and 24-hour notional volume.",
+    inputSchema: z.object({
+      coins: z
+        .array(z.string())
+        .optional()
+        .describe("Optional list of coin tickers such as ['BTC', 'ETH', 'SOL']."),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(50)
+        .default(10)
+        .describe("Maximum number of markets sorted by 24h notional volume."),
+    }),
+    execute: async ({ coins, limit }) => {
+      const markets = await fetchHyperliquidPerps(coins, limit, timeoutMs);
+      return {
+        exchange: "hyperliquid" as const,
+        count: markets.length,
+        markets,
+      };
+    },
+  });
 
-export const getHyperliquidCandlesTool = tool({
-  description:
-    "Fetch historical OHLCV candlestick bars for a Hyperliquid perpetual market.",
-  inputSchema: z.object({
-    coin: z.string().default("BTC").describe("Coin ticker such as BTC, ETH, or SOL."),
-    interval: candleIntervalEnum.default("1h"),
-    limit: z
-      .number()
-      .int()
-      .min(1)
-      .max(200)
-      .default(24)
-      .describe("Number of most recent candles to return."),
-  }),
-  execute: async ({ coin, interval, limit }) => {
-    const base = normalizeBase(coin);
-    const candles = await fetchHyperliquidCandles(base, interval, limit);
-    return {
-      exchange: "hyperliquid" as const,
-      coin: base,
-      interval,
-      count: candles.length,
-      candles,
-    };
-  },
-});
+  const getHyperliquidCandles = tool({
+    description:
+      "Fetch historical OHLCV candlestick bars for a Hyperliquid perpetual market.",
+    inputSchema: z.object({
+      coin: z.string().default("BTC").describe("Coin ticker such as BTC, ETH, or SOL."),
+      interval: candleIntervalEnum.default("1h"),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(200)
+        .default(24)
+        .describe("Number of most recent candles to return."),
+    }),
+    execute: async ({ coin, interval, limit }) => {
+      const base = normalizeBase(coin);
+      const candles = await fetchHyperliquidCandles(base, interval, limit, timeoutMs);
+      return {
+        exchange: "hyperliquid" as const,
+        coin: base,
+        interval,
+        count: candles.length,
+        candles,
+      };
+    },
+  });
 
-export const getHyperliquidAccountSummaryTool = tool({
-  description:
-    "Inspect read-only Hyperliquid perpetual account value, margin summary, withdrawable balance, and open positions for a public 0x wallet address.",
-  inputSchema: z.object({
-    address: z
-      .string()
-      .regex(/^0x[a-fA-F0-9]{40}$/, "Expected a 42-character 0x wallet address."),
-  }),
-  execute: async ({ address }) => {
-    const summary = await fetchHyperliquidAccountSummary(address);
-    return {
-      exchange: "hyperliquid" as const,
-      address,
-      accountValueUsd: Number(summary.marginSummary.accountValue),
-      totalNotionalPositionUsd: Number(summary.marginSummary.totalNtlPos),
-      totalMarginUsedUsd: Number(summary.marginSummary.totalMarginUsed),
-      withdrawableUsd: Number(summary.withdrawable),
-      openPositionsCount: summary.assetPositions.length,
-      positions: summary.assetPositions.map((p) => ({
-        coin: p.position.coin,
-        size: Number(p.position.szi),
-        entryPrice: p.position.entryPx ? Number(p.position.entryPx) : null,
-        positionValueUsd: Number(p.position.positionValue),
-        unrealizedPnlUsd: Number(p.position.unrealizedPnl),
-        liquidationPrice: p.position.liquidationPx
-          ? Number(p.position.liquidationPx)
-          : null,
-      })),
-    };
-  },
-});
+  const getHyperliquidAccountSummary = tool({
+    description:
+      "Inspect read-only Hyperliquid perpetual account value, margin summary, withdrawable balance, and open positions for a public 0x wallet address.",
+    inputSchema: z.object({
+      address: z
+        .string()
+        .regex(/^0x[a-fA-F0-9]{40}$/, "Expected a 42-character 0x wallet address."),
+    }),
+    execute: async ({ address }) => {
+      const summary = await fetchHyperliquidAccountSummary(address, timeoutMs);
+      return {
+        exchange: "hyperliquid" as const,
+        address,
+        accountValueUsd: Number(summary.marginSummary.accountValue),
+        totalNotionalPositionUsd: Number(summary.marginSummary.totalNtlPos),
+        totalMarginUsedUsd: Number(summary.marginSummary.totalMarginUsed),
+        withdrawableUsd: Number(summary.withdrawable),
+        openPositionsCount: summary.assetPositions.length,
+        positions: summary.assetPositions.map((p) => ({
+          coin: p.position.coin,
+          size: Number(p.position.szi),
+          entryPrice: p.position.entryPx ? Number(p.position.entryPx) : null,
+          positionValueUsd: Number(p.position.positionValue),
+          unrealizedPnlUsd: Number(p.position.unrealizedPnl),
+          liquidationPrice: p.position.liquidationPx
+            ? Number(p.position.liquidationPx)
+            : null,
+        })),
+      };
+    },
+  });
 
-export function createCryptoMarketTools() {
   return {
-    listSupportedExchanges: listSupportedExchangesTool,
-    getCrossExchangeQuotes: getCrossExchangeQuotesTool,
-    getOrderBookDepth: getOrderBookDepthTool,
-    getHyperliquidPerpSnapshot: getHyperliquidPerpSnapshotTool,
-    getHyperliquidCandles: getHyperliquidCandlesTool,
-    getHyperliquidAccountSummary: getHyperliquidAccountSummaryTool,
+    listSupportedExchanges,
+    getCrossExchangeQuotes,
+    getOrderBookDepth,
+    getHyperliquidPerpSnapshot,
+    getHyperliquidCandles,
+    getHyperliquidAccountSummary,
   };
 }
+
+export type CryptoMarketToolSet = ReturnType<typeof createCryptoMarketTools>;
+
+const defaultTools = createCryptoMarketTools();
+
+export const listSupportedExchangesTool = defaultTools.listSupportedExchanges;
+export const getCrossExchangeQuotesTool = defaultTools.getCrossExchangeQuotes;
+export const getOrderBookDepthTool = defaultTools.getOrderBookDepth;
+export const getHyperliquidPerpSnapshotTool = defaultTools.getHyperliquidPerpSnapshot;
+export const getHyperliquidCandlesTool = defaultTools.getHyperliquidCandles;
+export const getHyperliquidAccountSummaryTool = defaultTools.getHyperliquidAccountSummary;

@@ -1,19 +1,36 @@
 # crypto-ai-sdk-tools
 
+[![CI](https://github.com/harbourlark/crypto-ai-sdk-tools/actions/workflows/ci.yml/badge.svg)](https://github.com/harbourlark/crypto-ai-sdk-tools/actions/workflows/ci.yml)
+[![Node.js >=20](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](https://nodejs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.8-blue.svg)](https://www.typescriptlang.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+
 Read-only [Vercel AI SDK](https://sdk.vercel.ai/) (`ai`) toolset in TypeScript for live **Hyperliquid** perpetuals and cross-exchange crypto market data across **10 major exchanges**.
 
-Plug `createCryptoMarketTools()` straight into `generateText()`, `streamText()`, Next.js Route Handlers, or Node.js AI agents with strict `zod` input schemas and zero exchange API keys required.
+Pass `createCryptoMarketTools()` into `generateText()`, `streamText()`, Next.js Route Handlers, or Node.js AI agents with strict `zod` input schemas, per-exchange timeouts, lazy SDK client reuse, and zero exchange API keys required.
 
-## Exported tools
+## Architecture
 
-| Tool | What it returns |
-| --- | --- |
-| `listSupportedExchanges` | All 10 supported exchanges, symbol formats, and capabilities |
-| `getCrossExchangeQuotes` | Live top-of-book bid, ask, mid-price, spread (bps), and cross-venue dispersion across up to 10 exchanges |
-| `getOrderBookDepth` | L2 bid/ask USD depth within a basis-point band plus estimated buy/sell slippage for a USD notional order |
-| `getHyperliquidPerpSnapshot` | Hyperliquid perpetual mark/oracle/mid prices, 1h and annualised funding rates, open interest, and 24h volume |
-| `getHyperliquidCandles` | Historical Hyperliquid OHLCV candlestick bars across `1m` to `1M` intervals |
-| `getHyperliquidAccountSummary` | Read-only Hyperliquid perpetual account value, margin usage, withdrawable balance, and open positions for any `0x` address |
+```text
+  Vercel AI SDK (generateText / streamText / Next.js Route Handler)
+                            |
+                            v
+               createCryptoMarketTools(options?)
+       +-----------------------------------------------+
+       | 6 Zod-validated read-only market data tools   |
+       | - listSupportedExchanges                      |
+       | - getCrossExchangeQuotes (deduped, parallel)  |
+       | - getOrderBookDepth (band depth + slippage)   |
+       | - getHyperliquidPerpSnapshot                  |
+       | - getHyperliquidCandles                       |
+       | - getHyperliquidAccountSummary                |
+       +-----------------------------------------------+
+                            |
+                            v
+         10 Typed Siebly Exchange SDKs (lazy singletons)
+   Hyperliquid | Binance | Bybit | OKX | Bitget | KuCoin
+              Gate.io | Coinbase | Kraken | HTX
+```
 
 ## Quick start
 
@@ -25,16 +42,19 @@ npm run build
 npm run demo
 ```
 
-`npm run demo` calls the exported AI SDK tools live against public market data endpoints with no LLM key or exchange API key needed.
+- `npm run demo` calls the exported AI SDK tools live against public mainnet endpoints with no LLM key or exchange API key needed.
+- `npm run smoke` runs an 8-check live mainnet verification suite across all 6 tools and custom options.
 
 ## Usage with Vercel AI SDK
+
+### Basic `generateText()` agent
 
 ```ts
 import { generateText, stepCountIs } from "ai";
 import { createCryptoMarketTools } from "crypto-ai-sdk-tools";
 
 const { text } = await generateText({
-  model, // any Vercel AI SDK model provider
+  model, // any Vercel AI SDK model provider (OpenAI, Anthropic, Google, etc.)
   tools: createCryptoMarketTools(),
   stopWhen: stepCountIs(5),
   prompt:
@@ -44,13 +64,47 @@ const { text } = await generateText({
 console.log(text);
 ```
 
-You can also import individual tools (`getHyperliquidPerpSnapshotTool`, `getCrossExchangeQuotesTool`, `getOrderBookDepthTool`, `getHyperliquidCandlesTool`, `getHyperliquidAccountSummaryTool`, `listSupportedExchangesTool`) or the underlying typed market helpers (`fetchExchangeOrderBook`, `fetchHyperliquidPerps`, `fetchHyperliquidCandles`).
+### Scoped exchanges and custom timeouts
 
-## Supported exchanges and SDKs
+```ts
+import { streamText, stepCountIs } from "ai";
+import { createCryptoMarketTools } from "crypto-ai-sdk-tools";
 
-All exchange calls are handled by typed Node.js/TypeScript SDKs from [Siebly](https://siebly.io/) ([siebly.com](https://siebly.com/), [documentation](https://docs.siebly.com/)):
+const tools = createCryptoMarketTools({
+  exchanges: ["hyperliquid", "binance", "bybit", "okx", "coinbase", "kraken"],
+  timeoutMs: 8_000,
+});
 
-| Exchange | Market format | SDK | Docs |
+const result = streamText({
+  model,
+  tools,
+  stopWhen: stepCountIs(5),
+  prompt: "Check BTC order book depth on Hyperliquid for a $50,000 order and compare spreads.",
+});
+```
+
+See [`examples/agent.ts`](./examples/agent.ts) and [`examples/nextjs-route.ts`](./examples/nextjs-route.ts) for complete runnable patterns.
+
+### Individual tools and typed helpers
+
+You can import single tools (`getHyperliquidPerpSnapshotTool`, `getCrossExchangeQuotesTool`, `getOrderBookDepthTool`, `getHyperliquidCandlesTool`, `getHyperliquidAccountSummaryTool`, `listSupportedExchangesTool`) or the underlying typed market helpers (`fetchExchangeOrderBook`, `fetchHyperliquidPerps`, `fetchHyperliquidCandles`, `fetchHyperliquidAccountSummary`, `bookToQuote`, `summarizeDepth`).
+
+## Tool reference
+
+| Tool | Inputs | Returns |
+| --- | --- | --- |
+| `listSupportedExchanges` | `{}` | Count, configured default exchanges, and descriptors for all 10 exchanges |
+| `getCrossExchangeQuotes` | `symbol` (default `"BTC"`), optional `exchanges[]` (deduplicated) | Sorted top-of-book bid, ask, mid-price, spread (bps), cross-venue dispersion (bps), and per-exchange errors |
+| `getOrderBookDepth` | `exchange` (default `"hyperliquid"`), `symbol`, `bandBps` (default `10`), `notionalUsd` (default `25000`), `depth` (default `50`) | Bid/ask USD depth inside the bps band, estimated buy/sell slippage (bps) for the notional size, loaded levels, and latency |
+| `getHyperliquidPerpSnapshot` | Optional `coins[]`, `limit` (1 to 50, default `10`) | Mark, oracle, and mid prices, 1h and annualised funding rates, open interest, and 24h notional volume sorted by volume |
+| `getHyperliquidCandles` | `coin` (default `"BTC"`), `interval` (`1m` to `1M`, default `"1h"`), `limit` (1 to 200, default `24`) | Normalised ISO-timestamped OHLCV bars and trade counts |
+| `getHyperliquidAccountSummary` | `address` (42-character `0x` wallet address) | Account value, notional position value, margin used, withdrawable balance, and open positions |
+
+## Supported exchanges and Siebly SDKs
+
+All exchange requests run through typed Node.js/TypeScript SDKs maintained by [Siebly](https://siebly.io/) ([siebly.com](https://siebly.com/) | [docs.siebly.com](https://docs.siebly.com/)). No exchange URLs or raw `fetch` calls are hardcoded in this package.
+
+| Exchange | Market format | Siebly SDK | Docs |
 | --- | --- | --- | --- |
 | Hyperliquid | `BTC-PERP` | [`@siebly/hyperliquid-api`](https://github.com/sieblyio/hyperliquid-api) | [Hyperliquid SDK docs](https://docs.siebly.com/hyperliquid/) |
 | Binance | `BTCUSDT` | [`binance`](https://github.com/tiagosiebler/binance) | [Docs](https://docs.siebly.com/) |
@@ -63,9 +117,35 @@ All exchange calls are handled by typed Node.js/TypeScript SDKs from [Siebly](ht
 | Kraken | `XBTUSD` | [`@siebly/kraken-api`](https://github.com/sieblyio/kraken-api) | [Docs](https://docs.siebly.com/) |
 | HTX | `btcusdt` | [`@siebly/htx-api`](https://github.com/sieblyio/htx-api) | [Docs](https://docs.siebly.com/) |
 
-## Security note for authenticated extensions
+## Security guidance
 
-This package is read-only and uses public endpoints only. If you extend it with authenticated account or order-placement tools using exchange API keys, always enforce strict IP whitelists on your exchange API keys and grant only the minimum permissions required for the exact endpoints your agent calls.
+This package is strictly read-only and uses public market data endpoints only.
+
+If you extend this toolset with authenticated account or order-placement tools:
+- Enforce strict IP whitelists on every exchange API key.
+- Grant only the minimum permissions needed for the exact endpoints your agent calls (never enable withdrawal permissions).
+- On Hyperliquid, use a dedicated API wallet rather than your main signing key, and keep keys in server-side environment variables only.
+
+See [`SECURITY.md`](./SECURITY.md) for reporting details.
+
+## Troubleshooting
+
+- **One exchange fails in `getCrossExchangeQuotes`**: Some exchanges apply regional IP restrictions on public endpoints (for example, Binance or Bybit from certain cloud regions). `getCrossExchangeQuotes` uses `Promise.allSettled` so unaffected exchanges still return live quotes, and failed venues are reported in `errors[]`. Pass `createCryptoMarketTools({ exchanges: [...] })` to limit queries to venues reachable from your host.
+- **Timeouts on slow hosts**: Increase or decrease `timeoutMs` in `createCryptoMarketTools({ timeoutMs: 15_000 })`. Default is `10_000` ms per exchange call.
+- **Null slippage in `getOrderBookDepth`**: `buySlippageBps` or `sellSlippageBps` returns `null` when the requested `notionalUsd` exceeds the total USD liquidity available in the loaded order book levels. Increase `depth` (up to `200`) or lower `notionalUsd`.
+
+## Related tools
+
+- [`hyperliquid-api-mcp`](https://github.com/harbourlark/hyperliquid-api-mcp): Model Context Protocol server for Hyperliquid perpetuals
+- [`crypto-exchange-mcp-server`](https://github.com/harbourlark/crypto-exchange-mcp-server): Multi-exchange MCP server across all 10 Siebly SDKs
+- [`hyperliquid-cli`](https://github.com/harbourlark/hyperliquid-cli): Terminal CLI for Hyperliquid markets, funding, candles, and positions
+- [`hyperliquid-live-chart`](https://github.com/harbourlark/hyperliquid-live-chart): Real-time Hyperliquid candlestick and L2 depth chart with Lightweight Charts v5
+- [`perp-funding-radar`](https://github.com/harbourlark/perp-funding-radar): Cross-exchange perpetual funding rate and spread CLI
+- [`tradingview-crypto-webhook`](https://github.com/harbourlark/tradingview-crypto-webhook): Self-hosted TradingView alert webhook router across 10 exchanges
+
+## Contributing
+
+See [`CONTRIBUTING.md`](./CONTRIBUTING.md).
 
 ## License
 

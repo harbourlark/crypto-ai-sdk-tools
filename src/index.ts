@@ -6,9 +6,11 @@ export {
   getHyperliquidPerpSnapshotTool,
   getOrderBookDepthTool,
   listSupportedExchangesTool,
+  type CryptoMarketToolSet,
 } from "./tools.js";
 
 export {
+  DEFAULT_TIMEOUT_MS,
   EXCHANGE_DESCRIPTORS,
   fetchExchangeOrderBook,
   fetchHyperliquidAccountSummary,
@@ -22,6 +24,7 @@ export { bookToQuote, summarizeDepth } from "./metrics.js";
 export {
   ALL_EXCHANGES,
   type BookLevel,
+  type CryptoMarketToolsOptions,
   type DepthSummary,
   type ExchangeDescriptor,
   type ExchangeId,

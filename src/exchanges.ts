@@ -22,6 +22,8 @@ import type {
   NormalizedOrderBook,
 } from "./types.js";
 
+export const DEFAULT_TIMEOUT_MS = 10_000;
+
 export const EXCHANGE_DESCRIPTORS: readonly ExchangeDescriptor[] = [
   {
     id: "hyperliquid",
@@ -101,6 +103,83 @@ export const EXCHANGE_DESCRIPTORS: readonly ExchangeDescriptor[] = [
   },
 ];
 
+let hyperliquidClient: HyperliquidClient | undefined;
+let binanceClient: BinanceClient | undefined;
+let bybitClient: BybitClient | undefined;
+let okxClient: OkxClient | undefined;
+let bitgetClient: BitgetClient | undefined;
+let kucoinClient: KucoinSpotClient | undefined;
+let gateClient: GateClient | undefined;
+let coinbaseClient: CBAdvancedTradeClient | undefined;
+let krakenClient: KrakenSpotClient | undefined;
+let htxClient: HtxSpotClient | undefined;
+
+function getHyperliquidClient(): HyperliquidClient {
+  hyperliquidClient ??= new HyperliquidClient();
+  return hyperliquidClient;
+}
+function getBinanceClient(): BinanceClient {
+  binanceClient ??= new BinanceClient();
+  return binanceClient;
+}
+function getBybitClient(): BybitClient {
+  bybitClient ??= new BybitClient();
+  return bybitClient;
+}
+function getOkxClient(): OkxClient {
+  okxClient ??= new OkxClient();
+  return okxClient;
+}
+function getBitgetClient(): BitgetClient {
+  bitgetClient ??= new BitgetClient();
+  return bitgetClient;
+}
+function getKucoinClient(): KucoinSpotClient {
+  kucoinClient ??= new KucoinSpotClient();
+  return kucoinClient;
+}
+function getGateClient(): GateClient {
+  gateClient ??= new GateClient();
+  return gateClient;
+}
+function getCoinbaseClient(): CBAdvancedTradeClient {
+  coinbaseClient ??= new CBAdvancedTradeClient();
+  return coinbaseClient;
+}
+function getKrakenClient(): KrakenSpotClient {
+  krakenClient ??= new KrakenSpotClient();
+  return krakenClient;
+}
+function getHtxClient(): HtxSpotClient {
+  htxClient ??= new HtxSpotClient();
+  return htxClient;
+}
+
+export async function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label: string,
+): Promise<T> {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return promise;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`${label} timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
+
 function parseTupleLevels(
   rows: ReadonlyArray<ReadonlyArray<string | number>>,
 ): BookLevel[] {
@@ -115,226 +194,259 @@ function parseTupleLevels(
   return levels;
 }
 
+function finalizeBook(
+  exchange: ExchangeId,
+  market: string,
+  symbol: string,
+  rawBids: BookLevel[],
+  rawAsks: BookLevel[],
+  started: number,
+): NormalizedOrderBook {
+  const bids = rawBids.filter((l) => Number.isFinite(l.price) && Number.isFinite(l.size) && l.price > 0 && l.size > 0);
+  const asks = rawAsks.filter((l) => Number.isFinite(l.price) && Number.isFinite(l.size) && l.price > 0 && l.size > 0);
+
+  if (bids.length === 0 || asks.length === 0) {
+    throw new Error(`Empty order book returned for ${market} on ${exchange}`);
+  }
+
+  bids.sort((a, b) => b.price - a.price);
+  asks.sort((a, b) => a.price - b.price);
+
+  return {
+    exchange,
+    market,
+    symbol,
+    bids,
+    asks,
+    latencyMs: Math.round(performance.now() - started),
+    timestampMs: Date.now(),
+  };
+}
+
 export function normalizeBase(symbol: string): string {
-  return symbol
+  const base = symbol
     .trim()
     .toUpperCase()
     .replace(/[-/_]?(USDT|USDC|USD|PERP)$/, "");
+  if (!base) {
+    throw new Error(`Invalid empty symbol: "${symbol}"`);
+  }
+  return base;
 }
 
 export async function fetchExchangeOrderBook(
   exchange: ExchangeId,
   rawSymbol: string,
   depth = 50,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<NormalizedOrderBook> {
   const base = normalizeBase(rawSymbol);
   const started = performance.now();
 
-  switch (exchange) {
-    case "hyperliquid": {
-      const client = new HyperliquidClient();
-      const book = await client.getOrderBook({ coin: base });
-      if (!book || !book.levels) {
-        throw new Error(`No order book returned for ${base} on Hyperliquid`);
+  const run = async (): Promise<NormalizedOrderBook> => {
+    switch (exchange) {
+      case "hyperliquid": {
+        const client = getHyperliquidClient();
+        const book = await client.getOrderBook({ coin: base });
+        if (!book || !book.levels) {
+          throw new Error(`No order book returned for ${base} on Hyperliquid`);
+        }
+        const [rawBids, rawAsks] = book.levels;
+        return finalizeBook(
+          exchange,
+          `${base}-PERP`,
+          base,
+          rawBids.map((l) => ({ price: Number(l.px), size: Number(l.sz) })),
+          rawAsks.map((l) => ({ price: Number(l.px), size: Number(l.sz) })),
+          started,
+        );
       }
-      const [rawBids, rawAsks] = book.levels;
-      return {
-        exchange,
-        market: `${base}-PERP`,
-        symbol: base,
-        bids: rawBids.map((l) => ({ price: Number(l.px), size: Number(l.sz) })),
-        asks: rawAsks.map((l) => ({ price: Number(l.px), size: Number(l.sz) })),
-        latencyMs: Math.round(performance.now() - started),
-        timestampMs: Date.now(),
-      };
-    }
 
-    case "binance": {
-      const client = new BinanceClient();
-      const market = `${base}USDT`;
-      const book = await client.getOrderBook({
-        symbol: market,
-        limit: Math.min(depth, 500),
-      });
-      return {
-        exchange,
-        market,
-        symbol: base,
-        bids: parseTupleLevels(book.bids),
-        asks: parseTupleLevels(book.asks),
-        latencyMs: Math.round(performance.now() - started),
-        timestampMs: Date.now(),
-      };
-    }
-
-    case "bybit": {
-      const client = new BybitClient();
-      const market = `${base}USDT`;
-      const res = await client.getOrderbook({
-        category: "spot",
-        symbol: market,
-        limit: Math.min(depth, 200),
-      });
-      return {
-        exchange,
-        market,
-        symbol: base,
-        bids: parseTupleLevels(res.result.b),
-        asks: parseTupleLevels(res.result.a),
-        latencyMs: Math.round(performance.now() - started),
-        timestampMs: Date.now(),
-      };
-    }
-
-    case "okx": {
-      const client = new OkxClient();
-      const market = `${base}-USDT`;
-      const books = await client.getOrderBook({
-        instId: market,
-        sz: String(Math.min(depth, 400)),
-      });
-      const first = books[0];
-      if (!first) {
-        throw new Error(`No order book returned for ${market} on OKX`);
+      case "binance": {
+        const client = getBinanceClient();
+        const market = `${base}USDT`;
+        const book = await client.getOrderBook({
+          symbol: market,
+          limit: Math.min(depth, 500),
+        });
+        return finalizeBook(
+          exchange,
+          market,
+          base,
+          parseTupleLevels(book.bids),
+          parseTupleLevels(book.asks),
+          started,
+        );
       }
-      return {
-        exchange,
-        market,
-        symbol: base,
-        bids: parseTupleLevels(first.bids),
-        asks: parseTupleLevels(first.asks),
-        latencyMs: Math.round(performance.now() - started),
-        timestampMs: Date.now(),
-      };
-    }
 
-    case "bitget": {
-      const client = new BitgetClient();
-      const market = `${base}USDT`;
-      const res = await client.getSpotOrderBookDepth({
-        symbol: market,
-        type: "step0",
-        limit: String(Math.min(depth, 150)),
-      });
-      return {
-        exchange,
-        market,
-        symbol: base,
-        bids: parseTupleLevels(res.data.bids),
-        asks: parseTupleLevels(res.data.asks),
-        latencyMs: Math.round(performance.now() - started),
-        timestampMs: Date.now(),
-      };
-    }
-
-    case "kucoin": {
-      const client = new KucoinSpotClient();
-      const market = `${base}-USDT`;
-      const res = await client.getOrderBookLevel100({ symbol: market });
-      return {
-        exchange,
-        market,
-        symbol: base,
-        bids: parseTupleLevels(res.data.bids),
-        asks: parseTupleLevels(res.data.asks),
-        latencyMs: Math.round(performance.now() - started),
-        timestampMs: Date.now(),
-      };
-    }
-
-    case "gate": {
-      const client = new GateClient();
-      const market = `${base}_USDT`;
-      const book = await client.getSpotOrderBook({
-        currency_pair: market,
-        limit: Math.min(depth, 100),
-      });
-      return {
-        exchange,
-        market,
-        symbol: base,
-        bids: parseTupleLevels(book.bids),
-        asks: parseTupleLevels(book.asks),
-        latencyMs: Math.round(performance.now() - started),
-        timestampMs: Date.now(),
-      };
-    }
-
-    case "coinbase": {
-      const client = new CBAdvancedTradeClient();
-      const market = `${base}-USD`;
-      const res = await client.getPublicProductBook({
-        product_id: market,
-        limit: Math.min(depth, 200),
-      });
-      return {
-        exchange,
-        market,
-        symbol: base,
-        bids: res.pricebook.bids.map((l) => ({
-          price: Number(l.price),
-          size: Number(l.size),
-        })),
-        asks: res.pricebook.asks.map((l) => ({
-          price: Number(l.price),
-          size: Number(l.size),
-        })),
-        latencyMs: Math.round(performance.now() - started),
-        timestampMs: Date.now(),
-      };
-    }
-
-    case "kraken": {
-      const client = new KrakenSpotClient();
-      const krakenBase = base === "BTC" ? "XBT" : base;
-      const market = `${krakenBase}USD`;
-      const res = await client.getOrderBook({
-        pair: market,
-        count: Math.min(depth, 500),
-      });
-      const pairKey = Object.keys(res.result)[0];
-      if (!pairKey) {
-        throw new Error(`No order book returned for ${market} on Kraken`);
+      case "bybit": {
+        const client = getBybitClient();
+        const market = `${base}USDT`;
+        const res = await client.getOrderbook({
+          category: "spot",
+          symbol: market,
+          limit: Math.min(depth, 200),
+        });
+        return finalizeBook(
+          exchange,
+          market,
+          base,
+          parseTupleLevels(res.result.b),
+          parseTupleLevels(res.result.a),
+          started,
+        );
       }
-      const book = res.result[pairKey];
-      return {
-        exchange,
-        market: pairKey,
-        symbol: base,
-        bids: parseTupleLevels(book.bids),
-        asks: parseTupleLevels(book.asks),
-        latencyMs: Math.round(performance.now() - started),
-        timestampMs: Date.now(),
-      };
-    }
 
-    case "htx": {
-      const client = new HtxSpotClient();
-      const market = `${base.toLowerCase()}usdt`;
-      const res = await client.getMarketDepth({
-        symbol: market,
-        type: "step0",
-        depth: 20,
-      });
-      return {
-        exchange,
-        market: market.toUpperCase(),
-        symbol: base,
-        bids: parseTupleLevels(res.tick.bids),
-        asks: parseTupleLevels(res.tick.asks),
-        latencyMs: Math.round(performance.now() - started),
-        timestampMs: Date.now(),
-      };
+      case "okx": {
+        const client = getOkxClient();
+        const market = `${base}-USDT`;
+        const books = await client.getOrderBook({
+          instId: market,
+          sz: String(Math.min(depth, 400)),
+        });
+        const first = books[0];
+        if (!first) {
+          throw new Error(`No order book returned for ${market} on OKX`);
+        }
+        return finalizeBook(
+          exchange,
+          market,
+          base,
+          parseTupleLevels(first.bids),
+          parseTupleLevels(first.asks),
+          started,
+        );
+      }
+
+      case "bitget": {
+        const client = getBitgetClient();
+        const market = `${base}USDT`;
+        const res = await client.getSpotOrderBookDepth({
+          symbol: market,
+          type: "step0",
+          limit: String(Math.min(depth, 150)),
+        });
+        return finalizeBook(
+          exchange,
+          market,
+          base,
+          parseTupleLevels(res.data.bids),
+          parseTupleLevels(res.data.asks),
+          started,
+        );
+      }
+
+      case "kucoin": {
+        const client = getKucoinClient();
+        const market = `${base}-USDT`;
+        const res = await client.getOrderBookLevel100({ symbol: market });
+        return finalizeBook(
+          exchange,
+          market,
+          base,
+          parseTupleLevels(res.data.bids),
+          parseTupleLevels(res.data.asks),
+          started,
+        );
+      }
+
+      case "gate": {
+        const client = getGateClient();
+        const market = `${base}_USDT`;
+        const book = await client.getSpotOrderBook({
+          currency_pair: market,
+          limit: Math.min(depth, 100),
+        });
+        return finalizeBook(
+          exchange,
+          market,
+          base,
+          parseTupleLevels(book.bids),
+          parseTupleLevels(book.asks),
+          started,
+        );
+      }
+
+      case "coinbase": {
+        const client = getCoinbaseClient();
+        const market = `${base}-USD`;
+        const res = await client.getPublicProductBook({
+          product_id: market,
+          limit: Math.min(depth, 200),
+        });
+        return finalizeBook(
+          exchange,
+          market,
+          base,
+          res.pricebook.bids.map((l) => ({
+            price: Number(l.price),
+            size: Number(l.size),
+          })),
+          res.pricebook.asks.map((l) => ({
+            price: Number(l.price),
+            size: Number(l.size),
+          })),
+          started,
+        );
+      }
+
+      case "kraken": {
+        const client = getKrakenClient();
+        const krakenBase = base === "BTC" ? "XBT" : base;
+        const market = `${krakenBase}USD`;
+        const res = await client.getOrderBook({
+          pair: market,
+          count: Math.min(depth, 500),
+        });
+        const pairKey = Object.keys(res.result)[0];
+        if (!pairKey) {
+          throw new Error(`No order book returned for ${market} on Kraken`);
+        }
+        const book = res.result[pairKey];
+        return finalizeBook(
+          exchange,
+          pairKey,
+          base,
+          parseTupleLevels(book.bids),
+          parseTupleLevels(book.asks),
+          started,
+        );
+      }
+
+      case "htx": {
+        const client = getHtxClient();
+        const market = `${base.toLowerCase()}usdt`;
+        const res = await client.getMarketDepth({
+          symbol: market,
+          type: "step0",
+          depth: 20,
+        });
+        return finalizeBook(
+          exchange,
+          market.toUpperCase(),
+          base,
+          parseTupleLevels(res.tick.bids),
+          parseTupleLevels(res.tick.asks),
+          started,
+        );
+      }
     }
-  }
+  };
+
+  return withTimeout(run(), timeoutMs, `${exchange} order book (${base})`);
 }
 
 export async function fetchHyperliquidPerps(
   coins?: string[],
   limit = 15,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<HyperliquidPerpSnapshot[]> {
-  const client = new HyperliquidClient();
-  const [meta, contexts] = await client.getPerpAssetContexts();
+  const client = getHyperliquidClient();
+  const [meta, contexts] = await withTimeout(
+    client.getPerpAssetContexts(),
+    timeoutMs,
+    "Hyperliquid perp asset contexts",
+  );
   const wanted =
     coins && coins.length > 0
       ? new Set(coins.map((c) => normalizeBase(c)))
@@ -385,18 +497,23 @@ export async function fetchHyperliquidCandles(
   coin: string,
   interval: GetCandlesRequest["interval"] = "1h",
   limit = 24,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<NormalizedCandle[]> {
-  const client = new HyperliquidClient();
+  const client = getHyperliquidClient();
   const base = normalizeBase(coin);
   const endTime = Date.now();
   const startTime = endTime - INTERVAL_MS[interval] * Math.max(limit, 1);
 
-  const candles: Candle[] = await client.getCandles({
-    coin: base,
-    interval,
-    startTime,
-    endTime,
-  });
+  const candles: Candle[] = await withTimeout(
+    client.getCandles({
+      coin: base,
+      interval,
+      startTime,
+      endTime,
+    }),
+    timeoutMs,
+    `Hyperliquid candles (${base} ${interval})`,
+  );
 
   return candles.slice(-limit).map((c) => ({
     openTimeIso: new Date(c.t).toISOString(),
@@ -412,7 +529,12 @@ export async function fetchHyperliquidCandles(
 
 export async function fetchHyperliquidAccountSummary(
   userAddress: string,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<PerpAccountSummaryResponse> {
-  const client = new HyperliquidClient();
-  return client.getPerpAccountSummary({ user: userAddress });
+  const client = getHyperliquidClient();
+  return withTimeout(
+    client.getPerpAccountSummary({ user: userAddress }),
+    timeoutMs,
+    `Hyperliquid account summary (${userAddress})`,
+  );
 }
