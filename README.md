@@ -1,5 +1,6 @@
 # crypto-ai-sdk-tools
 
+[![npm version](https://img.shields.io/npm/v/crypto-ai-sdk-tools)](https://www.npmjs.com/package/crypto-ai-sdk-tools)
 [![CI](https://github.com/harbourlark/crypto-ai-sdk-tools/actions/workflows/ci.yml/badge.svg)](https://github.com/harbourlark/crypto-ai-sdk-tools/actions/workflows/ci.yml)
 [![Node.js >=20](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-blue.svg)](https://www.typescriptlang.org/)
