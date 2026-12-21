@@ -59,6 +59,16 @@ async function main() {
     }
   });
 
+  await check("getHyperliquidFundingRates ranks live positive and negative funding markets", async () => {
+    const res = await runTool(tools.getHyperliquidFundingRates, {
+      limit: 5,
+      minDayVolumeUsd: 1_000_000,
+    });
+    assert.equal(res.exchange, "hyperliquid");
+    assert.ok(res.totalEligibleMarkets > 0);
+    assert.ok(res.highestPositive.length + res.mostNegative.length > 0);
+  });
+
   await check("getHyperliquidCandles returns live OHLCV bars", async () => {
     const res = await runTool(tools.getHyperliquidCandles, {
       coin: "BTC",
@@ -84,6 +94,19 @@ async function main() {
     assert.ok(res.summary.bidDepthWithinBpsUsd > 0);
     assert.ok(res.summary.askDepthWithinBpsUsd > 0);
     assert.ok(res.summary.levelsLoaded.bids > 0 && res.summary.levelsLoaded.asks > 0);
+  });
+
+  await check("compareOrderBookDepth ranks live liquidity and slippage across venues", async () => {
+    const res = await runTool(tools.compareOrderBookDepth, {
+      symbol: "BTC",
+      exchanges: ["hyperliquid", "coinbase", "kraken", "okx"],
+      bandBps: 10,
+      notionalUsd: 25_000,
+      depth: 50,
+    });
+    assert.equal(res.queriedExchanges, 4);
+    assert.ok(res.succeededCount >= 3, `Expected at least 3 live depth summaries, got ${res.succeededCount}`);
+    assert.ok(res.deepestVenue !== null);
   });
 
   await check("getCrossExchangeQuotes deduplicates exchanges and fetches live quotes across venues", async () => {
@@ -119,6 +142,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error("Smoke check failed:", err);
+  console.error(err);
   process.exit(1);
 });

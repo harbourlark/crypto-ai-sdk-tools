@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 (2026-12-21)
+
+- Added `compareOrderBookDepth` (and `compareOrderBookDepthTool`) to compare live L2 order book depth and buy/sell execution slippage across up to 10 crypto exchanges in parallel, returning `bestBuyVenue`, `bestSellVenue`, `deepestVenue`, and ranked venue summaries.
+- Added `getHyperliquidFundingRates` (and `getHyperliquidFundingRatesTool`) to rank live Hyperliquid perpetual markets with the highest positive and most negative 1h/annualised funding rates above a configurable 24-hour volume threshold.
+- Exported pure ranking helpers `rankDepthComparison` and `rankHyperliquidFunding` plus `DepthComparisonResult` and `HyperliquidFundingRanking` types.
+- Added a `node:test` unit test suite (`test/tools.test.mjs`, `npm test`) wired into `prepublishOnly` and GitHub Actions CI, and expanded live mainnet smoke checks to 10 checks.
+
 ## 0.1.1 (2026-12-20)
 
 - Added `CryptoMarketToolsOptions` (`exchanges` and `timeoutMs`) to `createCryptoMarketTools()` so agents can scope default venues and bound per-exchange request latency.

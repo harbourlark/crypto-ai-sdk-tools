@@ -9,10 +9,16 @@ import {
   fetchHyperliquidPerps,
   normalizeBase,
 } from "./exchanges.js";
-import { bookToQuote, summarizeDepth } from "./metrics.js";
+import {
+  bookToQuote,
+  rankDepthComparison,
+  rankHyperliquidFunding,
+  summarizeDepth,
+} from "./metrics.js";
 import {
   ALL_EXCHANGES,
   type CryptoMarketToolsOptions,
+  type DepthSummary,
   type ExchangeId,
 } from "./types.js";
 
@@ -163,6 +169,82 @@ export function createCryptoMarketTools(options: CryptoMarketToolsOptions = {}) 
     },
   });
 
+  const compareOrderBookDepth = tool({
+    description:
+      "Compare live L2 order book depth within a basis-point band and buy/sell slippage for a target USD order size across multiple crypto exchanges in parallel, ranking venues by tightest slippage and deepest liquidity.",
+    inputSchema: z.object({
+      symbol: z
+        .string()
+        .default("BTC")
+        .describe("Base asset symbol such as BTC, ETH, or SOL."),
+      exchanges: z
+        .array(exchangeEnum)
+        .optional()
+        .describe("Optional subset of exchanges to compare. Defaults to all configured exchanges."),
+      bandBps: z
+        .number()
+        .positive()
+        .max(500)
+        .default(10)
+        .describe("Basis-point distance from mid-price used to sum bid/ask depth."),
+      notionalUsd: z
+        .number()
+        .positive()
+        .default(25_000)
+        .describe("USD notional order size for buy/sell slippage estimates."),
+      depth: z
+        .number()
+        .int()
+        .min(10)
+        .max(200)
+        .default(50)
+        .describe("Number of order book levels to request where supported."),
+    }),
+    execute: async ({ symbol, exchanges, bandBps, notionalUsd, depth }) => {
+      const base = normalizeBase(symbol);
+      const targets: readonly ExchangeId[] =
+        exchanges && exchanges.length > 0
+          ? dedupeExchanges(exchanges)
+          : defaultExchanges;
+
+      const settled = await Promise.allSettled(
+        targets.map((ex) => fetchExchangeOrderBook(ex, base, depth, timeoutMs)),
+      );
+
+      const summaries: DepthSummary[] = [];
+      const errors: Array<{ exchange: ExchangeId; error: string }> = [];
+
+      for (let i = 0; i < settled.length; i++) {
+        const outcome = settled[i];
+        const ex = targets[i];
+        if (!outcome || !ex) continue;
+        if (outcome.status === "fulfilled") {
+          summaries.push(summarizeDepth(outcome.value, bandBps, notionalUsd));
+        } else {
+          errors.push({
+            exchange: ex,
+            error:
+              outcome.reason instanceof Error
+                ? outcome.reason.message
+                : String(outcome.reason),
+          });
+        }
+      }
+
+      const ranked = rankDepthComparison(summaries);
+
+      return {
+        symbol: base,
+        bandBps,
+        notionalUsd,
+        queriedExchanges: targets.length,
+        succeededCount: ranked.venues.length,
+        ...ranked,
+        errors,
+      };
+    },
+  });
+
   const getHyperliquidPerpSnapshot = tool({
     description:
       "Fetch live Hyperliquid perpetual futures mark/oracle/mid prices, 1-hour and annualised funding rates, open interest, and 24-hour notional volume.",
@@ -185,6 +267,32 @@ export function createCryptoMarketTools(options: CryptoMarketToolsOptions = {}) 
         exchange: "hyperliquid" as const,
         count: markets.length,
         markets,
+      };
+    },
+  });
+
+  const getHyperliquidFundingRates = tool({
+    description:
+      "Rank live Hyperliquid perpetual futures markets with the highest positive and most negative 1-hour and annualised funding rates above a minimum 24-hour volume threshold.",
+    inputSchema: z.object({
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(25)
+        .default(5)
+        .describe("Number of top positive and top negative funding markets to return."),
+      minDayVolumeUsd: z
+        .number()
+        .min(0)
+        .default(1_000_000)
+        .describe("Minimum 24-hour notional USD volume to filter out illiquid markets."),
+    }),
+    execute: async ({ limit, minDayVolumeUsd }) => {
+      const allMarkets = await fetchHyperliquidPerps(undefined, 500, timeoutMs);
+      return {
+        exchange: "hyperliquid" as const,
+        ...rankHyperliquidFunding(allMarkets, { limit, minDayVolumeUsd }),
       };
     },
   });
@@ -252,7 +360,9 @@ export function createCryptoMarketTools(options: CryptoMarketToolsOptions = {}) 
     listSupportedExchanges,
     getCrossExchangeQuotes,
     getOrderBookDepth,
+    compareOrderBookDepth,
     getHyperliquidPerpSnapshot,
+    getHyperliquidFundingRates,
     getHyperliquidCandles,
     getHyperliquidAccountSummary,
   };
@@ -265,6 +375,8 @@ const defaultTools = createCryptoMarketTools();
 export const listSupportedExchangesTool = defaultTools.listSupportedExchanges;
 export const getCrossExchangeQuotesTool = defaultTools.getCrossExchangeQuotes;
 export const getOrderBookDepthTool = defaultTools.getOrderBookDepth;
+export const compareOrderBookDepthTool = defaultTools.compareOrderBookDepth;
 export const getHyperliquidPerpSnapshotTool = defaultTools.getHyperliquidPerpSnapshot;
+export const getHyperliquidFundingRatesTool = defaultTools.getHyperliquidFundingRates;
 export const getHyperliquidCandlesTool = defaultTools.getHyperliquidCandles;
 export const getHyperliquidAccountSummaryTool = defaultTools.getHyperliquidAccountSummary;

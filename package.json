@@ -1,6 +1,6 @@
 {
   "name": "crypto-ai-sdk-tools",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Read-only Vercel AI SDK toolset in TypeScript for live Hyperliquid perpetuals and multi-exchange crypto market data across 10 major exchanges.",
   "author": "harbourlark",
   "type": "module",
@@ -17,7 +17,8 @@
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "prepublishOnly": "npm run typecheck && npm run build",
+    "test": "node --test test/*.test.mjs",
+    "prepublishOnly": "npm run typecheck && npm run build && npm test",
     "demo": "node dist/demo.js",
     "smoke": "node examples/smoke-tools.mjs"
   },

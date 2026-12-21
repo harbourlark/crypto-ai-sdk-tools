@@ -15,8 +15,9 @@ export type ExchangeId = (typeof ALL_EXCHANGES)[number];
 
 export interface CryptoMarketToolsOptions {
   /**
-   * Default subset of exchanges queried by getCrossExchangeQuotes when the
-   * caller does not specify an exchanges array. Defaults to all 10 exchanges.
+   * Default subset of exchanges queried by getCrossExchangeQuotes and
+   * compareOrderBookDepth when the caller does not specify an exchanges array.
+   * Defaults to all 10 exchanges.
    */
   exchanges?: readonly ExchangeId[];
   /**
@@ -73,6 +74,13 @@ export interface DepthSummary {
   latencyMs: number;
 }
 
+export interface DepthComparisonResult {
+  bestBuyVenue: ExchangeId | null;
+  bestSellVenue: ExchangeId | null;
+  deepestVenue: ExchangeId | null;
+  venues: DepthSummary[];
+}
+
 export interface HyperliquidPerpSnapshot {
   coin: string;
   midPrice: number | null;
@@ -82,6 +90,13 @@ export interface HyperliquidPerpSnapshot {
   fundingRateAnnualisedPct: number;
   openInterest: number;
   dayNotionalVolumeUsd: number;
+}
+
+export interface HyperliquidFundingRanking {
+  totalEligibleMarkets: number;
+  minDayVolumeUsd: number;
+  highestPositive: HyperliquidPerpSnapshot[];
+  mostNegative: HyperliquidPerpSnapshot[];
 }
 
 export interface NormalizedCandle {
