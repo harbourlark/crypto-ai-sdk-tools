@@ -20,7 +20,8 @@
     "test": "node --test test/*.test.mjs",
     "prepublishOnly": "npm run typecheck && npm run build && npm test",
     "demo": "node dist/demo.js",
-    "smoke": "node examples/smoke-tools.mjs"
+    "smoke": "node examples/smoke-tools.mjs",
+    "typecheck:examples": "npm run build && tsc -p tsconfig.examples.json"
   },
   "keywords": [
     "vercel-ai-sdk",

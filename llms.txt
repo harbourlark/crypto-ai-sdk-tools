@@ -12,10 +12,17 @@
 npm install crypto-ai-sdk-tools
 ```
 
+## Hyperliquid symbols
+
+- Hyperliquid `symbol` and `coin` inputs are resolved with the `@siebly/hyperliquid-api` `resolveAsset()` helper: `KPEPE` and `kpepe` map to `kPEPE`, `PURR/USDC` to the `PURR/USDC` spot book, `HYPE/USDC` to `@107`, and `XYZ:TSLA` to `xyz:TSLA`.
+- Perpetual snapshots and funding rankings without a coin list include active HIP-3 builder DEX markets and exclude delisted markets.
+- Example: `examples/hyperliquid-symbols.ts` (typecheck with `npm run typecheck:examples`).
+
 ## Key Source Files
 
 - `src/tools.ts`: Vercel AI SDK `tool()` definitions with Zod schemas
 - `src/exchanges.ts`: Live adapters backed by all 10 active Siebly TypeScript SDKs
+- `src/hyperliquid-coins.ts`: Hyperliquid symbol resolution for perpetuals, spot pairs, spot indexes and HIP-3 markets
 - `src/metrics.ts`: Spread, depth, and funding rate normalisation helpers
 - `src/demo.ts`: Runnable example script
 

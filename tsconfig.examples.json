@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": ".",
+    "strict": true,
+    "paths": {
+      "crypto-ai-sdk-tools": ["./dist/index.d.ts"]
+    }
+  },
+  "include": ["examples/**/*.ts"]
+}

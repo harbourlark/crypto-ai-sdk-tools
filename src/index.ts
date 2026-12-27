@@ -19,7 +19,17 @@ export {
   fetchHyperliquidCandles,
   fetchHyperliquidPerps,
   normalizeBase,
+  formatExchangeError,
 } from "./exchanges.js";
+
+export {
+  HYPERLIQUID_COIN_HINT,
+  cexBaseFromSymbol,
+  cleanMarketSymbol,
+  hyperliquidDexOf,
+  hyperliquidMarketLabel,
+  resolveHyperliquidAsset,
+} from "./hyperliquid-coins.js";
 
 export {
   bookToQuote,

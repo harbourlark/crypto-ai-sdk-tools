@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Hyperliquid `symbol` and `coin` inputs are resolved through the SDK `resolveAsset()` helper, so `KPEPE` and `kpepe` map to `kPEPE`, `PURR/USDC` and `HYPE/USDC` read the spot books (previously the `PURR` and `HYPE` perpetuals), and `XYZ:TSLA` maps to `xyz:TSLA`. Depth summaries and quotes label the resolved market.
+- `getHyperliquidPerpSnapshot` and `getHyperliquidFundingRates` without a coin list now include active HIP-3 builder DEX perpetuals and exclude delisted markets. Named coins are resolved, so `xyz:TSLA` is found on its builder DEX.
+- HIP-3 coins and spot indexes on the other nine exchanges fail with a Hyperliquid-only message. Unknown Hyperliquid coins fail with the accepted name forms instead of the SDK metadata hint. Single-venue tools report SDK failures as readable messages.
+- Added `examples/hyperliquid-symbols.ts`, `tsconfig.examples.json` and `npm run typecheck:examples`, plus offline tests for the symbol helpers.
+
 - Expanded the README with a per-tool input and output reference, order book level counts per exchange, example outputs captured from public mainnet endpoints, direct `execute` usage, AI SDK 7 `isStepCount` examples, and extended security and troubleshooting notes.
 - Fixed `errors[]` entries in `getCrossExchangeQuotes` and `compareOrderBookDepth` showing `"[object Object]"` when a Siebly SDK rejected with a plain response object (Binance, OKX, Bitget, Gate.io, Coinbase, Kraken, HTX). Entries now carry the exchange message and code.
 - Unknown symbols on Bybit and KuCoin now fail with a clear "No order book returned" message instead of a `TypeError`.

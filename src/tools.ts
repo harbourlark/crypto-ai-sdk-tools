@@ -8,7 +8,6 @@ import {
   fetchHyperliquidCandles,
   fetchHyperliquidPerps,
   formatExchangeError,
-  normalizeBase,
 } from "./exchanges.js";
 import {
   bookToQuote,
@@ -22,6 +21,7 @@ import {
   type DepthSummary,
   type ExchangeId,
 } from "./types.js";
+import { resolveHyperliquidAsset } from "./hyperliquid-coins.js";
 
 const exchangeEnum = z.enum(ALL_EXCHANGES);
 
@@ -41,6 +41,14 @@ const candleIntervalEnum = z.enum([
   "1w",
   "1M",
 ]);
+
+async function readable<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (err) {
+    throw new Error(formatExchangeError(err));
+  }
+}
 
 function dedupeExchanges(exchanges: readonly ExchangeId[]): ExchangeId[] {
   return Array.from(new Set(exchanges));
@@ -81,7 +89,10 @@ export function createCryptoMarketTools(options: CryptoMarketToolsOptions = {}) 
         .describe("Optional subset of exchanges to query. Defaults to all configured exchanges."),
     }),
     execute: async ({ symbol, exchanges }) => {
-      const base = normalizeBase(symbol);
+      const base = symbol.trim();
+      if (!base) {
+        throw new Error("Invalid empty symbol.");
+      }
       const targets: readonly ExchangeId[] =
         exchanges && exchanges.length > 0
           ? dedupeExchanges(exchanges)
@@ -159,7 +170,9 @@ export function createCryptoMarketTools(options: CryptoMarketToolsOptions = {}) 
         .describe("Number of order book levels to request where supported."),
     }),
     execute: async ({ exchange, symbol, bandBps, notionalUsd, depth }) => {
-      const book = await fetchExchangeOrderBook(exchange, symbol, depth, timeoutMs);
+      const book = await readable(() =>
+        fetchExchangeOrderBook(exchange, symbol, depth, timeoutMs),
+      );
       return {
         bandBps,
         notionalUsd,
@@ -200,7 +213,10 @@ export function createCryptoMarketTools(options: CryptoMarketToolsOptions = {}) 
         .describe("Number of order book levels to request where supported."),
     }),
     execute: async ({ symbol, exchanges, bandBps, notionalUsd, depth }) => {
-      const base = normalizeBase(symbol);
+      const base = symbol.trim();
+      if (!base) {
+        throw new Error("Invalid empty symbol.");
+      }
       const targets: readonly ExchangeId[] =
         exchanges && exchanges.length > 0
           ? dedupeExchanges(exchanges)
@@ -259,7 +275,7 @@ export function createCryptoMarketTools(options: CryptoMarketToolsOptions = {}) 
         .describe("Maximum number of markets sorted by 24h notional volume."),
     }),
     execute: async ({ coins, limit }) => {
-      const markets = await fetchHyperliquidPerps(coins, limit, timeoutMs);
+      const markets = await readable(() => fetchHyperliquidPerps(coins, limit, timeoutMs));
       return {
         exchange: "hyperliquid" as const,
         count: markets.length,
@@ -286,7 +302,9 @@ export function createCryptoMarketTools(options: CryptoMarketToolsOptions = {}) 
         .describe("Minimum 24-hour notional USD volume to filter out illiquid markets."),
     }),
     execute: async ({ limit, minDayVolumeUsd }) => {
-      const allMarkets = await fetchHyperliquidPerps(undefined, 500, timeoutMs);
+      const allMarkets = await readable(() =>
+        fetchHyperliquidPerps(undefined, 1000, timeoutMs),
+      );
       return {
         exchange: "hyperliquid" as const,
         ...rankHyperliquidFunding(allMarkets, { limit, minDayVolumeUsd }),
@@ -309,8 +327,10 @@ export function createCryptoMarketTools(options: CryptoMarketToolsOptions = {}) 
         .describe("Number of most recent candles to return."),
     }),
     execute: async ({ coin, interval, limit }) => {
-      const base = normalizeBase(coin);
-      const candles = await fetchHyperliquidCandles(base, interval, limit, timeoutMs);
+      const candles = await readable(() =>
+        fetchHyperliquidCandles(coin, interval, limit, timeoutMs),
+      );
+      const base = (await resolveHyperliquidAsset(coin)).canonicalName;
       return {
         exchange: "hyperliquid" as const,
         coin: base,
@@ -330,7 +350,9 @@ export function createCryptoMarketTools(options: CryptoMarketToolsOptions = {}) 
         .regex(/^0x[a-fA-F0-9]{40}$/, "Expected a 42-character 0x wallet address."),
     }),
     execute: async ({ address }) => {
-      const summary = await fetchHyperliquidAccountSummary(address, timeoutMs);
+      const summary = await readable(() =>
+        fetchHyperliquidAccountSummary(address, timeoutMs),
+      );
       return {
         exchange: "hyperliquid" as const,
         address,

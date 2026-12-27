@@ -120,7 +120,7 @@ console.log(snapshot);
 
 ## Tool reference
 
-Every tool is created with the AI SDK `tool()` helper and a Zod `inputSchema`. Inputs marked with a default can be omitted. `symbol` and `coin` accept a base asset (`BTC`) or a common pair form (`btc-usdt`, `ETH/USDC`, `SOL_PERP`); the trailing `USDT`, `USDC`, `USD`, or `PERP` suffix is stripped and the result is upper-cased. Each venue is then mapped to its own market format, listed in the exchange table below.
+Every tool is created with the AI SDK `tool()` helper and a Zod `inputSchema`. Inputs marked with a default can be omitted. `symbol` and `coin` accept a base asset (`BTC`) or a common pair form (`btc-usdt`, `ETH/USDC`, `SOL_PERP`). On the nine spot exchanges the trailing `USDT`, `USDC`, `USD`, or `PERP` suffix is stripped and the result is upper-cased, then mapped to the venue market format listed in the exchange table below. On Hyperliquid the symbol is resolved through the `@siebly/hyperliquid-api` `resolveAsset()` helper, so mixed-case perpetuals, spot pairs, spot indexes and HIP-3 builder markets reach the market the name refers to (see [Hyperliquid symbols](#hyperliquid-symbols)).
 
 ### `listSupportedExchanges`
 
@@ -182,6 +182,57 @@ The `depth` input is honoured where the exchange endpoint accepts a level count:
 | HTX | 20 (fixed request size) |
 
 `levelsLoaded` in each depth summary reports how many levels were actually used.
+
+## Hyperliquid symbols
+
+Hyperliquid coin names are case-sensitive and cover more than the default perpetual DEX. The tools resolve every Hyperliquid `symbol` and `coin` with the SDK `resolveAsset()` helper before requesting data:
+
+| Input | Resolved Hyperliquid market | Notes |
+| --- | --- | --- |
+| `BTC`, `btc`, `BTC-PERP`, `BTCUSDT` | `BTC` perpetual | Pair suffixes are removed only when the full name is not a Hyperliquid market |
+| `kPEPE`, `KPEPE`, `kpepe` | `kPEPE` perpetual | Markets priced per 1,000 tokens keep the lower-case `k` prefix |
+| `PURR/USDC` | `PURR/USDC` spot | Previously read the `PURR` perpetual book |
+| `HYPE/USDC` | `@107` spot | Previously read the `HYPE` perpetual book |
+| `@107` | `@107` spot | Spot book index |
+| `xyz:TSLA`, `XYZ:TSLA` | `xyz:TSLA` HIP-3 perpetual | Builder-deployed DEX market |
+
+- `market` in depth summaries and quotes shows the resolved market: `kPEPE-PERP`, `PURR/USDC`, `@107`, `xyz:TSLA-PERP`.
+- `getHyperliquidCandles` returns the resolved coin, for example `@107` for `HYPE/USDC`.
+- `getHyperliquidPerpSnapshot` and `getHyperliquidFundingRates` without a coin list cover the default perpetual DEX and every HIP-3 builder DEX (391 active markets on 27 December 2026, 214 of them HIP-3) and leave out delisted markets. A delisted market is still returned when asked for by name.
+- `getHyperliquidPerpSnapshot` with only spot coins, such as `["HYPE/USDC"]`, reports that spot markets have no funding or open interest.
+- HIP-3 coins and spot indexes exist only on Hyperliquid. On the other nine exchanges they fail with a message saying the market is Hyperliquid-only, which `getCrossExchangeQuotes` and `compareOrderBookDepth` list in `errors[]` while the Hyperliquid row is returned.
+- Unknown Hyperliquid coins fail with `Unknown Hyperliquid coin "..."` and the accepted name forms, instead of the SDK library hint.
+
+## Examples
+
+`examples/hyperliquid-symbols.ts` resolves Hyperliquid symbols through the tools and prints the market each input maps to. Typecheck it with `npm run typecheck:examples` (`tsc --strict`) and run it with `npx tsx examples/hyperliquid-symbols.ts`.
+
+Output captured from public mainnet endpoints on 27 December 2026 at about 23:46 UK time:
+
+```text
+Order book depth on Hyperliquid
+  kPEPE      -> kPEPE-PERP     mid 0.003738 spread 2.68 bps
+  KPEPE      -> kPEPE-PERP     mid 0.003738 spread 2.68 bps
+  PURR/USDC  -> PURR/USDC      mid 0.075713 spread 13.6 bps
+  HYPE/USDC  -> @107           mid 69.2055 spread 0.72 bps
+  xyz:TSLA   -> xyz:TSLA-PERP  mid 392.385 spread 1.27 bps
+  XYZ:TSLA   -> xyz:TSLA-PERP  mid 392.385 spread 1.27 bps
+  BTC-PERP   -> BTC-PERP       mid 49111.5 spread 0.2 bps
+
+Candles (1h, last 3)
+  kpepe      -> kPEPE          3 bars, last close 0.003734
+  HYPE/USDC  -> @107           3 bars, last close 69.204
+  xyz:TSLA   -> xyz:TSLA       3 bars, last close 392.35
+
+Perpetual snapshot for kPEPE, xyz:TSLA and BTC
+  BTC        funding 8.19% annualised, 24h volume $2096574016
+  kPEPE      funding -8.55% annualised, 24h volume $7423233
+  xyz:TSLA   funding 1.01% annualised, 24h volume $2351008
+
+Top 50 perpetuals by 24h volume include 29 HIP-3 markets.
+
+Unknown symbol message: Unknown Hyperliquid coin "NOTACOIN". Use a perpetual ticker such as BTC or kPEPE, a spot pair such as PURR/USDC or HYPE/USDC, a spot index such as @107, or a HIP-3 coin such as xyz:TSLA.
+```
 
 ## Example tool outputs
 
@@ -355,7 +406,8 @@ See [`SECURITY.md`](./SECURITY.md) for reporting details.
 - **Timeouts on slow hosts**: Increase or decrease `timeoutMs` in `createCryptoMarketTools({ timeoutMs: 15_000 })`. Default is `10_000` ms per exchange call.
 - **Null slippage in `getOrderBookDepth` or `compareOrderBookDepth`**: `buySlippageBps` or `sellSlippageBps` returns `null` when the requested `notionalUsd` exceeds the total USD liquidity available in the loaded order book levels. Increase `depth` (up to `200`) or lower `notionalUsd`. On Hyperliquid, KuCoin, and HTX the level count is fixed, so lowering `notionalUsd` is the only option there.
 - **Unknown symbol**: a single-venue `getOrderBookDepth` call throws, for example `Invalid symbol.` on Binance. `getCrossExchangeQuotes` and `compareOrderBookDepth` keep going and list each failed venue in `errors[]` with the exchange message and code, such as `Instrument ID does not exist. (code 51001)` on OKX.
-- **Hyperliquid coin names**: pass the perpetual name as Hyperliquid lists it. Markets priced per 1,000 tokens use a lowercase `k` prefix, for example `kPEPE`; `PEPE` fails with `Unknown Hyperliquid asset "PEPE"`.
+- **Hyperliquid coin names**: letter case is folded, so `KPEPE` and `kpepe` both resolve to `kPEPE`. `PEPE` is not a Hyperliquid market and fails with `Unknown Hyperliquid coin "PEPE"` plus the accepted name forms. See [Hyperliquid symbols](#hyperliquid-symbols) for spot pairs and HIP-3 markets.
+- **HIP-3 funding extremes**: HIP-3 builder markets are included in `getHyperliquidFundingRates`. Thin HIP-3 markets can show very large annualised funding, so raise `minDayVolumeUsd` if you only want liquid markets.
 - **USD and USDT quotes mixed**: Coinbase and Kraken books are quoted in USD, the other spot venues in USDT, and Hyperliquid books are perpetual markets. Small `crossVenueDispersionBps` values can reflect the USD/USDT difference as well as venue pricing.
 - **Kraken market names**: Kraken responses use internal pair keys such as `XXBTZUSD`, which is what `market` shows for Kraken rows.
 - **AI SDK versions**: the examples use AI SDK 7 (`tool()` with `inputSchema`, `stopWhen: isStepCount(n)`). AI SDK 7 renamed `stepCountIs` to `isStepCount` and keeps `stepCountIs` as an alias, so older snippets that import `stepCountIs` still compile on version 7.

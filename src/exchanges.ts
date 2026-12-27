@@ -21,6 +21,12 @@ import type {
   NormalizedCandle,
   NormalizedOrderBook,
 } from "./types.js";
+import {
+  cexBaseFromSymbol,
+  hyperliquidDexOf,
+  hyperliquidMarketLabel,
+  resolveHyperliquidAsset,
+} from "./hyperliquid-coins.js";
 
 export const DEFAULT_TIMEOUT_MS = 10_000;
 
@@ -240,22 +246,36 @@ export async function fetchExchangeOrderBook(
   depth = 50,
   timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<NormalizedOrderBook> {
-  const base = normalizeBase(rawSymbol);
+  // Keep the raw symbol: Hyperliquid spot pairs (PURR/USDC), spot indexes (@107) and
+  // HIP-3 coins (xyz:TSLA) are resolved below, and the other exchanges derive their base asset.
+  const base = rawSymbol.trim();
   const started = performance.now();
 
   const run = async (): Promise<NormalizedOrderBook> => {
+    let cexBase = base;
+    if (exchange !== "hyperliquid") {
+      const derived = cexBaseFromSymbol(base);
+      if (derived === null) {
+        throw new Error(
+          `"${base}" is a Hyperliquid-only market (HIP-3 coin, spot index or outcome). Query it with exchange "hyperliquid".`,
+        );
+      }
+      cexBase = derived;
+    }
     switch (exchange) {
       case "hyperliquid": {
         const client = getHyperliquidClient();
-        const book = await client.getOrderBook({ coin: base });
+        const asset = await resolveHyperliquidAsset(base);
+        const coin = asset.canonicalName;
+        const book = await client.getOrderBook({ coin });
         if (!book || !book.levels) {
-          throw new Error(`No order book returned for ${base} on Hyperliquid`);
+          throw new Error(`No order book returned for ${coin} on Hyperliquid`);
         }
         const [rawBids, rawAsks] = book.levels;
         return finalizeBook(
           exchange,
-          `${base}-PERP`,
-          base,
+          hyperliquidMarketLabel(asset),
+          coin,
           rawBids.map((l) => ({ price: Number(l.px), size: Number(l.sz) })),
           rawAsks.map((l) => ({ price: Number(l.px), size: Number(l.sz) })),
           started,
@@ -264,7 +284,7 @@ export async function fetchExchangeOrderBook(
 
       case "binance": {
         const client = getBinanceClient();
-        const market = `${base}USDT`;
+        const market = `${cexBase}USDT`;
         const book = await client.getOrderBook({
           symbol: market,
           limit: Math.min(depth, 500),
@@ -272,7 +292,7 @@ export async function fetchExchangeOrderBook(
         return finalizeBook(
           exchange,
           market,
-          base,
+          cexBase,
           parseTupleLevels(book.bids),
           parseTupleLevels(book.asks),
           started,
@@ -281,7 +301,7 @@ export async function fetchExchangeOrderBook(
 
       case "bybit": {
         const client = getBybitClient();
-        const market = `${base}USDT`;
+        const market = `${cexBase}USDT`;
         const res = await client.getOrderbook({
           category: "spot",
           symbol: market,
@@ -295,7 +315,7 @@ export async function fetchExchangeOrderBook(
         return finalizeBook(
           exchange,
           market,
-          base,
+          cexBase,
           parseTupleLevels(res.result.b),
           parseTupleLevels(res.result.a),
           started,
@@ -304,7 +324,7 @@ export async function fetchExchangeOrderBook(
 
       case "okx": {
         const client = getOkxClient();
-        const market = `${base}-USDT`;
+        const market = `${cexBase}-USDT`;
         const books = await client.getOrderBook({
           instId: market,
           sz: String(Math.min(depth, 400)),
@@ -316,7 +336,7 @@ export async function fetchExchangeOrderBook(
         return finalizeBook(
           exchange,
           market,
-          base,
+          cexBase,
           parseTupleLevels(first.bids),
           parseTupleLevels(first.asks),
           started,
@@ -325,7 +345,7 @@ export async function fetchExchangeOrderBook(
 
       case "bitget": {
         const client = getBitgetClient();
-        const market = `${base}USDT`;
+        const market = `${cexBase}USDT`;
         const res = await client.getSpotOrderBookDepth({
           symbol: market,
           type: "step0",
@@ -334,7 +354,7 @@ export async function fetchExchangeOrderBook(
         return finalizeBook(
           exchange,
           market,
-          base,
+          cexBase,
           parseTupleLevels(res.data.bids),
           parseTupleLevels(res.data.asks),
           started,
@@ -343,7 +363,7 @@ export async function fetchExchangeOrderBook(
 
       case "kucoin": {
         const client = getKucoinClient();
-        const market = `${base}-USDT`;
+        const market = `${cexBase}-USDT`;
         const res = await client.getOrderBookLevel100({ symbol: market });
         if (!res.data || !Array.isArray(res.data.bids) || !Array.isArray(res.data.asks)) {
           throw new Error(`No order book returned for ${market} on KuCoin`);
@@ -351,7 +371,7 @@ export async function fetchExchangeOrderBook(
         return finalizeBook(
           exchange,
           market,
-          base,
+          cexBase,
           parseTupleLevels(res.data.bids),
           parseTupleLevels(res.data.asks),
           started,
@@ -360,7 +380,7 @@ export async function fetchExchangeOrderBook(
 
       case "gate": {
         const client = getGateClient();
-        const market = `${base}_USDT`;
+        const market = `${cexBase}_USDT`;
         const book = await client.getSpotOrderBook({
           currency_pair: market,
           limit: Math.min(depth, 100),
@@ -368,7 +388,7 @@ export async function fetchExchangeOrderBook(
         return finalizeBook(
           exchange,
           market,
-          base,
+          cexBase,
           parseTupleLevels(book.bids),
           parseTupleLevels(book.asks),
           started,
@@ -377,7 +397,7 @@ export async function fetchExchangeOrderBook(
 
       case "coinbase": {
         const client = getCoinbaseClient();
-        const market = `${base}-USD`;
+        const market = `${cexBase}-USD`;
         const res = await client.getPublicProductBook({
           product_id: market,
           limit: Math.min(depth, 200),
@@ -385,7 +405,7 @@ export async function fetchExchangeOrderBook(
         return finalizeBook(
           exchange,
           market,
-          base,
+          cexBase,
           res.pricebook.bids.map((l) => ({
             price: Number(l.price),
             size: Number(l.size),
@@ -400,7 +420,7 @@ export async function fetchExchangeOrderBook(
 
       case "kraken": {
         const client = getKrakenClient();
-        const krakenBase = base === "BTC" ? "XBT" : base;
+        const krakenBase = cexBase === "BTC" ? "XBT" : cexBase;
         const market = `${krakenBase}USD`;
         const res = await client.getOrderBook({
           pair: market,
@@ -414,7 +434,7 @@ export async function fetchExchangeOrderBook(
         return finalizeBook(
           exchange,
           pairKey,
-          base,
+          cexBase,
           parseTupleLevels(book.bids),
           parseTupleLevels(book.asks),
           started,
@@ -423,7 +443,7 @@ export async function fetchExchangeOrderBook(
 
       case "htx": {
         const client = getHtxClient();
-        const market = `${base.toLowerCase()}usdt`;
+        const market = `${cexBase.toLowerCase()}usdt`;
         const res = await client.getMarketDepth({
           symbol: market,
           type: "step0",
@@ -432,7 +452,7 @@ export async function fetchExchangeOrderBook(
         return finalizeBook(
           exchange,
           market.toUpperCase(),
-          base,
+          cexBase,
           parseTupleLevels(res.tick.bids),
           parseTupleLevels(res.tick.asks),
           started,
@@ -444,41 +464,89 @@ export async function fetchExchangeOrderBook(
   return withTimeout(run(), timeoutMs, `${exchange} order book (${base})`);
 }
 
+type PerpBook = Awaited<ReturnType<HyperliquidClient["getPerpAssetContexts"]>>;
+
+async function loadPerpBook(dex: string | null): Promise<PerpBook> {
+  return dex
+    ? getHyperliquidClient().getPerpAssetContexts({ dex })
+    : getHyperliquidClient().getPerpAssetContexts();
+}
+
+async function listHip3DexNames(): Promise<string[]> {
+  const dexes = await getHyperliquidClient().getPerpDexs();
+  return dexes.flatMap((dex) => (dex ? [dex.name] : []));
+}
+
+/**
+ * Hyperliquid perpetual contexts. With no coins, returns every active market on the
+ * default DEX and on every HIP-3 builder DEX, leaving out delisted markets. With coins,
+ * each coin is resolved through the SDK resolveAsset() (KPEPE -> kPEPE, XYZ:TSLA -> xyz:TSLA)
+ * and looked up on its own DEX; delisted markets are returned when asked for by name.
+ * Spot markets and outcomes are skipped. Unknown coins raise an error naming the coin.
+ */
 export async function fetchHyperliquidPerps(
   coins?: string[],
   limit = 15,
   timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<HyperliquidPerpSnapshot[]> {
-  const client = getHyperliquidClient();
-  const [meta, contexts] = await withTimeout(
-    client.getPerpAssetContexts(),
-    timeoutMs,
-    "Hyperliquid perp asset contexts",
-  );
-  const wanted =
-    coins && coins.length > 0
-      ? new Set(coins.map((c) => normalizeBase(c)))
-      : null;
+  const requested = (coins ?? []).map((c) => c.trim()).filter((c) => c.length > 0);
+  const wanted = new Set<string>();
+  for (const coin of requested) {
+    const asset = await resolveHyperliquidAsset(coin);
+    if (asset.kind === "perp" || asset.kind === "hip3") {
+      wanted.add(asset.canonicalName);
+    }
+  }
+  if (requested.length > 0 && wanted.size === 0) {
+    throw new Error(
+      `None of the requested coins (${requested.join(", ")}) is a Hyperliquid perpetual. Spot markets have no funding or open interest; use getOrderBookDepth or getHyperliquidCandles for spot.`,
+    );
+  }
 
   const rows: HyperliquidPerpSnapshot[] = [];
-  for (let i = 0; i < meta.universe.length; i++) {
-    const asset = meta.universe[i];
-    const ctx = contexts[i];
-    if (!asset || !ctx) continue;
-    if (wanted && !wanted.has(asset.name.toUpperCase())) continue;
-
-    const fundingRate1h = Number(ctx.funding);
-    rows.push({
-      coin: asset.name,
-      midPrice: ctx.midPx ? Number(ctx.midPx) : null,
-      markPrice: Number(ctx.markPx),
-      oraclePrice: Number(ctx.oraclePx),
-      fundingRate1h,
-      fundingRateAnnualisedPct: Math.round(fundingRate1h * 24 * 365 * 100 * 100) / 100,
-      openInterest: Number(ctx.openInterest),
-      dayNotionalVolumeUsd: Math.round(Number(ctx.dayNtlVlm)),
+  const collect = ([meta, contexts]: PerpBook, filter: ReadonlySet<string> | null): void => {
+    meta.universe.forEach((asset, index) => {
+      const ctx = contexts[index];
+      if (!asset || !ctx) return;
+      if (filter ? !filter.has(asset.name) : asset.isDelisted === true) return;
+      const fundingRate1h = Number(ctx.funding);
+      rows.push({
+        coin: asset.name,
+        midPrice: ctx.midPx ? Number(ctx.midPx) : null,
+        markPrice: Number(ctx.markPx),
+        oraclePrice: Number(ctx.oraclePx),
+        fundingRate1h,
+        fundingRateAnnualisedPct: Math.round(fundingRate1h * 24 * 365 * 100 * 100) / 100,
+        openInterest: Number(ctx.openInterest),
+        dayNotionalVolumeUsd: Math.round(Number(ctx.dayNtlVlm)),
+      });
     });
-  }
+  };
+
+  const load = async (): Promise<void> => {
+    if (wanted.size === 0) {
+      const dexNames = await listHip3DexNames().catch(() => [] as string[]);
+      const books = await Promise.all([
+        loadPerpBook(null),
+        ...dexNames.map((dex) => loadPerpBook(dex).catch(() => null)),
+      ]);
+      for (const book of books) {
+        if (book) collect(book, null);
+      }
+      return;
+    }
+
+    const dexes = new Set<string | null>();
+    for (const coin of wanted) dexes.add(hyperliquidDexOf(coin));
+    const books = await Promise.all(
+      [...dexes].map(async (dex) => loadPerpBook(dex).catch(() => null)),
+    );
+    for (const book of books) {
+      if (book) collect(book, wanted);
+    }
+  };
+
+  await withTimeout(load(), timeoutMs, "Hyperliquid perp asset contexts");
 
   rows.sort((a, b) => b.dayNotionalVolumeUsd - a.dayNotionalVolumeUsd);
   return rows.slice(0, limit);
@@ -508,7 +576,7 @@ export async function fetchHyperliquidCandles(
   timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<NormalizedCandle[]> {
   const client = getHyperliquidClient();
-  const base = normalizeBase(coin);
+  const base = (await resolveHyperliquidAsset(coin)).canonicalName;
   const endTime = Date.now();
   const startTime = endTime - INTERVAL_MS[interval] * Math.max(limit, 1);
 
@@ -547,6 +615,14 @@ export async function fetchHyperliquidAccountSummary(
   );
 }
 
+/** Drop the SDK library hint that tells callers to refresh asset metadata. */
+export function cleanHyperliquidMessage(message: string): string {
+  return message
+    .replace(/\s*Call refreshAssetMetadata\(\) after a new listing\.?/g, "")
+    .replace(/\s*Coin names are case-sensitive; try the upper-case symbol\.?/g, "")
+    .trim();
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
@@ -565,7 +641,7 @@ function readMessage(record: Record<string, unknown>, key: string): string | und
  */
 export function formatExchangeError(reason: unknown): string {
   if (reason instanceof Error) {
-    return reason.message;
+    return cleanHyperliquidMessage(reason.message);
   }
   if (typeof reason === "string") {
     return reason;
