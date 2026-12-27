@@ -7,6 +7,7 @@ import {
   fetchHyperliquidAccountSummary,
   fetchHyperliquidCandles,
   fetchHyperliquidPerps,
+  formatExchangeError,
   normalizeBase,
 } from "./exchanges.js";
 import {
@@ -103,9 +104,7 @@ export function createCryptoMarketTools(options: CryptoMarketToolsOptions = {}) 
           errors.push({
             exchange: ex,
             error:
-              outcome.reason instanceof Error
-                ? outcome.reason.message
-                : String(outcome.reason),
+              formatExchangeError(outcome.reason),
           });
         }
       }
@@ -224,9 +223,7 @@ export function createCryptoMarketTools(options: CryptoMarketToolsOptions = {}) 
           errors.push({
             exchange: ex,
             error:
-              outcome.reason instanceof Error
-                ? outcome.reason.message
-                : String(outcome.reason),
+              formatExchangeError(outcome.reason),
           });
         }
       }

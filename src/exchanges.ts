@@ -287,6 +287,11 @@ export async function fetchExchangeOrderBook(
           symbol: market,
           limit: Math.min(depth, 200),
         });
+        if (res.retCode !== 0 || !Array.isArray(res.result?.b) || !Array.isArray(res.result?.a)) {
+          throw new Error(
+            `No order book returned for ${market} on Bybit: ${res.retMsg} (code ${res.retCode})`,
+          );
+        }
         return finalizeBook(
           exchange,
           market,
@@ -340,6 +345,9 @@ export async function fetchExchangeOrderBook(
         const client = getKucoinClient();
         const market = `${base}-USDT`;
         const res = await client.getOrderBookLevel100({ symbol: market });
+        if (!res.data || !Array.isArray(res.data.bids) || !Array.isArray(res.data.asks)) {
+          throw new Error(`No order book returned for ${market} on KuCoin`);
+        }
         return finalizeBook(
           exchange,
           market,
@@ -537,4 +545,65 @@ export async function fetchHyperliquidAccountSummary(
     timeoutMs,
     `Hyperliquid account summary (${userAddress})`,
   );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function readMessage(record: Record<string, unknown>, key: string): string | undefined {
+  const value = record[key];
+  return typeof value === "string" && value.trim().length > 0 && value !== "OK"
+    ? value
+    : undefined;
+}
+
+/**
+ * Turn an exchange failure into a readable message. Several Siebly SDKs reject
+ * with a plain response object rather than an Error, which String() would
+ * render as "[object Object]".
+ */
+export function formatExchangeError(reason: unknown): string {
+  if (reason instanceof Error) {
+    return reason.message;
+  }
+  if (typeof reason === "string") {
+    return reason;
+  }
+  if (!isRecord(reason)) {
+    return String(reason);
+  }
+
+  const messages: string[] = [];
+  const push = (value: string | undefined): void => {
+    if (value && !messages.includes(value)) {
+      messages.push(value);
+    }
+  };
+
+  for (const key of ["retMsg", "msg", "message", "error"]) {
+    push(readMessage(reason, key));
+  }
+  if (isRecord(reason.body)) {
+    for (const key of ["err-msg", "err_msg", "message", "msg"]) {
+      push(readMessage(reason.body, key));
+    }
+  }
+
+  if (messages.length === 0) {
+    try {
+      return JSON.stringify(reason) ?? "Unknown exchange error";
+    } catch {
+      return "Unknown exchange error";
+    }
+  }
+
+  const code = reason.retCode ?? reason.code;
+  const bodyCode = isRecord(reason.body)
+    ? (reason.body["err-code"] ?? reason.body.code)
+    : undefined;
+  const shownCode = bodyCode ?? code;
+  return typeof shownCode === "string" || typeof shownCode === "number"
+    ? `${messages.join(": ")} (code ${String(shownCode)})`
+    : messages.join(": ");
 }

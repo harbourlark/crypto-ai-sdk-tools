@@ -8,13 +8,15 @@
 
 Read-only [Vercel AI SDK](https://sdk.vercel.ai/) (`ai`) toolset in TypeScript for live **Hyperliquid** perpetuals and cross-exchange crypto market data across **10 major exchanges**.
 
-Pass `createCryptoMarketTools()` into `generateText()`, `streamText()`, Next.js Route Handlers, or Node.js AI agents with strict `zod` input schemas, per-exchange timeouts, lazy SDK client reuse, and zero exchange API keys required.
+Pass `createCryptoMarketTools()` into `generateText()`, `streamText()`, Next.js Route Handlers, or Node.js AI agents with strict `zod` input schemas, per-exchange timeouts, lazy SDK client reuse, and zero exchange API keys required. The package targets AI SDK 7 (`ai` `^7.1.15`), so it drops straight into a crypto exchange API AI agent, and its Hyperliquid tools suit a Hyperliquid AI agent that needs funding, open interest, candles, and account state.
 
 ## Install
 
 ```bash
 npm install crypto-ai-sdk-tools ai zod
 ```
+
+`crypto-ai-sdk-tools` on npm is published from this repository (current release 0.2.0). To work from source instead, clone the repository as shown below and import from `./dist/index.js`.
 
 ## Architecture
 
@@ -61,13 +63,13 @@ npm run demo
 ### Basic `generateText()` agent
 
 ```ts
-import { generateText, stepCountIs } from "ai";
+import { generateText, isStepCount } from "ai";
 import { createCryptoMarketTools } from "crypto-ai-sdk-tools";
 
 const { text } = await generateText({
   model, // any Vercel AI SDK model provider (OpenAI, Anthropic, Google, etc.)
   tools: createCryptoMarketTools(),
-  stopWhen: stepCountIs(5),
+  stopWhen: isStepCount(5),
   prompt:
     "Compare live BTC execution slippage for a $50,000 order across Hyperliquid, Binance, Coinbase, and Kraken, and list the top 5 Hyperliquid funding rates.",
 });
@@ -78,7 +80,7 @@ console.log(text);
 ### Scoped exchanges and custom timeouts
 
 ```ts
-import { streamText, stepCountIs } from "ai";
+import { streamText, isStepCount } from "ai";
 import { createCryptoMarketTools } from "crypto-ai-sdk-tools";
 
 const tools = createCryptoMarketTools({
@@ -89,10 +91,12 @@ const tools = createCryptoMarketTools({
 const result = streamText({
   model,
   tools,
-  stopWhen: stepCountIs(5),
+  stopWhen: isStepCount(5),
   prompt: "Check BTC order book depth on Hyperliquid for a $50,000 order and compare spreads.",
 });
 ```
+
+Both snippets use the AI SDK 7 multi-step loop: the model calls tools, reads the results, and continues until it writes a final answer or reaches `isStepCount(5)`. `stepCountIs` is still exported as an alias of `isStepCount`.
 
 See [`examples/agent.ts`](./examples/agent.ts) and [`examples/nextjs-route.ts`](./examples/nextjs-route.ts) for complete runnable patterns.
 
@@ -100,18 +104,220 @@ See [`examples/agent.ts`](./examples/agent.ts) and [`examples/nextjs-route.ts`](
 
 You can import single tools (`getHyperliquidPerpSnapshotTool`, `getHyperliquidFundingRatesTool`, `getCrossExchangeQuotesTool`, `getOrderBookDepthTool`, `compareOrderBookDepthTool`, `getHyperliquidCandlesTool`, `getHyperliquidAccountSummaryTool`, `listSupportedExchangesTool`) or the underlying typed market helpers (`fetchExchangeOrderBook`, `fetchHyperliquidPerps`, `fetchHyperliquidCandles`, `fetchHyperliquidAccountSummary`, `bookToQuote`, `summarizeDepth`, `rankDepthComparison`, `rankHyperliquidFunding`).
 
+The standalone `*Tool` exports are built with default options (all 10 exchanges, 10,000 ms timeout). Call `createCryptoMarketTools({ exchanges, timeoutMs })` when you need custom options.
+
+To run one tool outside a model loop, for example in a script or a test, call `execute` with the parsed input and a tool call context:
+
+```ts
+import { getHyperliquidPerpSnapshotTool } from "crypto-ai-sdk-tools";
+
+const snapshot = await getHyperliquidPerpSnapshotTool.execute!(
+  { coins: ["HYPE"], limit: 1 },
+  { toolCallId: "manual-check", messages: [], context: {} },
+);
+console.log(snapshot);
+```
+
 ## Tool reference
 
-| Tool | Inputs | Returns |
-| --- | --- | --- |
-| `listSupportedExchanges` | `{}` | Count, configured default exchanges, and descriptors for all 10 exchanges |
-| `getCrossExchangeQuotes` | `symbol` (default `"BTC"`), optional `exchanges[]` (deduplicated) | Sorted top-of-book bid, ask, mid-price, spread (bps), cross-venue dispersion (bps), and per-exchange errors |
-| `getOrderBookDepth` | `exchange` (default `"hyperliquid"`), `symbol`, `bandBps` (default `10`), `notionalUsd` (default `25000`), `depth` (default `50`) | Bid/ask USD depth inside the bps band, estimated buy/sell slippage (bps) for the notional size, loaded levels, and latency |
-| `compareOrderBookDepth` | `symbol` (default `"BTC"`), optional `exchanges[]`, `bandBps` (default `10`), `notionalUsd` (default `25000`), `depth` (default `50`) | Parallel cross-venue L2 depth and slippage comparison with `bestBuyVenue`, `bestSellVenue`, `deepestVenue`, ranked venue summaries, and errors |
-| `getHyperliquidPerpSnapshot` | Optional `coins[]`, `limit` (1 to 50, default `10`) | Mark, oracle, and mid prices, 1h and annualised funding rates, open interest, and 24h notional volume sorted by volume |
-| `getHyperliquidFundingRates` | `limit` (1 to 25, default `5`), `minDayVolumeUsd` (default `1000000`) | Top positive and most negative Hyperliquid perp funding markets above the 24h volume filter |
-| `getHyperliquidCandles` | `coin` (default `"BTC"`), `interval` (`1m` to `1M`, default `"1h"`), `limit` (1 to 200, default `24`) | Normalised ISO-timestamped OHLCV bars and trade counts |
-| `getHyperliquidAccountSummary` | `address` (42-character `0x` wallet address) | Account value, notional position value, margin used, withdrawable balance, and open positions |
+Every tool is created with the AI SDK `tool()` helper and a Zod `inputSchema`. Inputs marked with a default can be omitted. `symbol` and `coin` accept a base asset (`BTC`) or a common pair form (`btc-usdt`, `ETH/USDC`, `SOL_PERP`); the trailing `USDT`, `USDC`, `USD`, or `PERP` suffix is stripped and the result is upper-cased. Each venue is then mapped to its own market format, listed in the exchange table below.
+
+### `listSupportedExchanges`
+
+- **Input**: `{}`
+- **Output**: `count`, `defaultExchanges` (the configured default subset), and `exchanges[]` descriptors with `id`, `name`, `marketFormat`, `sdk`, and `capabilities`.
+
+### `getCrossExchangeQuotes`
+
+- **Input**: `symbol` (string, default `"BTC"`), `exchanges` (optional array of exchange ids, duplicates removed).
+- **Output**: `symbol`, `queriedExchanges`, `succeededCount`, `crossVenueDispersionBps` (gap between the highest and lowest mid-price, in bps, or `null`), `quotes[]` sorted by `spreadBps` ascending (`exchange`, `market`, `bestBid`, `bestAsk`, `midPrice`, `spreadBps`, `latencyMs`), and `errors[]` (`exchange`, `error`).
+
+### `getOrderBookDepth`
+
+- **Input**: `exchange` (default `"hyperliquid"`), `symbol` (default `"BTC"`), `bandBps` (positive, max 500, default 10), `notionalUsd` (positive, default 25,000), `depth` (integer 10 to 200, default 50).
+- **Output**: `bandBps`, `notionalUsd`, and `summary` with `bestBid`, `bestAsk`, `midPrice`, `spreadBps`, `bidDepthWithinBpsUsd`, `askDepthWithinBpsUsd`, `buySlippageBps`, `sellSlippageBps`, `levelsLoaded`, and `latencyMs`.
+- Slippage is the difference between the volume-weighted average fill price for `notionalUsd` and the mid-price, in bps. It is `null` when the loaded levels cannot fill that size.
+
+### `compareOrderBookDepth`
+
+- **Input**: `symbol` (default `"BTC"`), `exchanges` (optional array), `bandBps` (default 10), `notionalUsd` (default 25,000), `depth` (default 50).
+- **Output**: `symbol`, `bandBps`, `notionalUsd`, `queriedExchanges`, `succeededCount`, `bestBuyVenue`, `bestSellVenue`, `deepestVenue`, `venues[]` (depth summaries sorted by lowest average buy/sell slippage, ties broken by band depth), and `errors[]`.
+
+### `getHyperliquidPerpSnapshot`
+
+- **Input**: `coins` (optional string array), `limit` (integer 1 to 50, default 10).
+- **Output**: `exchange: "hyperliquid"`, `count`, and `markets[]` sorted by 24h notional volume: `coin`, `midPrice`, `markPrice`, `oraclePrice`, `fundingRate1h`, `fundingRateAnnualisedPct`, `openInterest` (base units), `dayNotionalVolumeUsd`.
+- When `coins` lists more markets than `limit`, the result is cut to `limit` rows.
+
+### `getHyperliquidFundingRates`
+
+- **Input**: `limit` (integer 1 to 25, default 5), `minDayVolumeUsd` (minimum 0, default 1,000,000).
+- **Output**: `exchange`, `totalEligibleMarkets`, `minDayVolumeUsd`, `highestPositive[]`, and `mostNegative[]`, each holding perp snapshot rows ranked by `fundingRate1h`.
+
+### `getHyperliquidCandles`
+
+- **Input**: `coin` (default `"BTC"`), `interval` (one of `1m`, `3m`, `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `8h`, `12h`, `1d`, `3d`, `1w`, `1M`; default `"1h"`), `limit` (integer 1 to 200, default 24).
+- **Output**: `exchange`, `coin`, `interval`, `count`, and `candles[]` with `openTimeIso`, `closeTimeIso`, `open`, `high`, `low`, `close`, `volume`, and `trades`, oldest first. The last bar is the candle still in progress.
+
+### `getHyperliquidAccountSummary`
+
+- **Input**: `address` (required, 42-character `0x` wallet address).
+- **Output**: `exchange`, `address`, `accountValueUsd`, `totalNotionalPositionUsd`, `totalMarginUsedUsd`, `withdrawableUsd`, `openPositionsCount`, and `positions[]` (`coin`, `size`, `entryPrice`, `positionValueUsd`, `unrealizedPnlUsd`, `liquidationPrice`). This reads public on-chain account state for the address, so no key or signature is needed.
+
+### Order book levels per exchange
+
+The `depth` input is honoured where the exchange endpoint accepts a level count:
+
+| Exchange | Levels loaded per side |
+| --- | --- |
+| Hyperliquid | 20 (fixed by the L2 book endpoint) |
+| Binance | `depth`, up to 500 |
+| Bybit | `depth`, up to 200 |
+| OKX | `depth`, up to 400 |
+| Bitget | `depth`, up to 150 |
+| KuCoin | 100 (fixed Level 100 endpoint) |
+| Gate.io | `depth`, up to 100 |
+| Coinbase | `depth`, up to 200 |
+| Kraken | `depth`, up to 500 |
+| HTX | 20 (fixed request size) |
+
+`levelsLoaded` in each depth summary reports how many levels were actually used.
+
+## Example tool outputs
+
+Captured on 27 December 2026 at about 10:23 UK time by calling the tools directly against public mainnet endpoints. Prices move constantly, so live results will differ.
+
+`getCrossExchangeQuotes` with `{ "symbol": "BTC", "exchanges": ["hyperliquid", "binance", "okx", "coinbase", "kraken"] }`:
+
+```json
+{
+  "symbol": "BTC",
+  "queriedExchanges": 5,
+  "succeededCount": 5,
+  "crossVenueDispersionBps": 8.64,
+  "quotes": [
+    { "exchange": "binance", "market": "BTCUSDT", "bestBid": 49777.25, "bestAsk": 49777.26, "midPrice": 49777.255, "spreadBps": 0, "latencyMs": 398 },
+    { "exchange": "coinbase", "market": "BTC-USD", "bestBid": 49745.77, "bestAsk": 49745.78, "midPrice": 49745.775, "spreadBps": 0, "latencyMs": 57 },
+    { "exchange": "okx", "market": "BTC-USDT", "bestBid": 49782.9, "bestAsk": 49783, "midPrice": 49782.95, "spreadBps": 0.02, "latencyMs": 259 },
+    { "exchange": "kraken", "market": "XXBTZUSD", "bestBid": 49739.9, "bestAsk": 49740, "midPrice": 49739.95, "spreadBps": 0.02, "latencyMs": 54 },
+    { "exchange": "hyperliquid", "market": "BTC-PERP", "bestBid": 49757, "bestAsk": 49758, "midPrice": 49757.5, "spreadBps": 0.2, "latencyMs": 1515 }
+  ],
+  "errors": []
+}
+```
+
+`getOrderBookDepth` with `{ "exchange": "hyperliquid", "symbol": "ETH", "bandBps": 10, "notionalUsd": 25000 }`:
+
+```json
+{
+  "bandBps": 10,
+  "notionalUsd": 25000,
+  "summary": {
+    "exchange": "hyperliquid",
+    "market": "ETH-PERP",
+    "bestBid": 1592.9,
+    "bestAsk": 1593,
+    "midPrice": 1592.95,
+    "spreadBps": 0.63,
+    "bidDepthWithinBpsUsd": 5402957,
+    "askDepthWithinBpsUsd": 5422003,
+    "buySlippageBps": 0.31,
+    "sellSlippageBps": 0.31,
+    "levelsLoaded": { "bids": 20, "asks": 20 },
+    "latencyMs": 295
+  }
+}
+```
+
+`compareOrderBookDepth` with `{ "symbol": "ETH", "exchanges": ["hyperliquid", "binance", "coinbase"], "notionalUsd": 25000 }` (venue rows shortened to the ranking fields):
+
+```json
+{
+  "symbol": "ETH",
+  "bandBps": 10,
+  "notionalUsd": 25000,
+  "queriedExchanges": 3,
+  "succeededCount": 3,
+  "bestBuyVenue": "binance",
+  "bestSellVenue": "binance",
+  "deepestVenue": "hyperliquid",
+  "venues": [
+    { "exchange": "binance", "market": "ETHUSDT", "spreadBps": 0.06, "buySlippageBps": 0.03, "sellSlippageBps": 0.03 },
+    { "exchange": "hyperliquid", "market": "ETH-PERP", "spreadBps": 0.63, "buySlippageBps": 0.31, "sellSlippageBps": 0.31 },
+    { "exchange": "coinbase", "market": "ETH-USD", "spreadBps": 0.06, "buySlippageBps": 0.26, "sellSlippageBps": 1.84 }
+  ],
+  "errors": []
+}
+```
+
+`getHyperliquidPerpSnapshot` with `{ "coins": ["HYPE"], "limit": 1 }`:
+
+```json
+{
+  "exchange": "hyperliquid",
+  "count": 1,
+  "markets": [
+    {
+      "coin": "HYPE",
+      "midPrice": 69.0955,
+      "markPrice": 69.095,
+      "oraclePrice": 69.0873,
+      "fundingRate1h": 0.0000125,
+      "fundingRateAnnualisedPct": 10.95,
+      "openInterest": 19010976.62,
+      "dayNotionalVolumeUsd": 81461210
+    }
+  ]
+}
+```
+
+`getHyperliquidFundingRates` with `{ "limit": 2, "minDayVolumeUsd": 10000000 }` (rows shortened to coin and funding fields):
+
+```json
+{
+  "exchange": "hyperliquid",
+  "totalEligibleMarkets": 9,
+  "minDayVolumeUsd": 10000000,
+  "highestPositive": [
+    { "coin": "BTC", "fundingRate1h": 0.0000125, "fundingRateAnnualisedPct": 10.95 },
+    { "coin": "ZEC", "fundingRate1h": 0.0000125, "fundingRateAnnualisedPct": 10.95 }
+  ],
+  "mostNegative": [
+    { "coin": "XMR", "fundingRate1h": -0.0000318218, "fundingRateAnnualisedPct": -27.88 },
+    { "coin": "XRP", "fundingRate1h": -0.0000042982, "fundingRateAnnualisedPct": -3.77 }
+  ]
+}
+```
+
+`getHyperliquidCandles` with `{ "coin": "SOL", "interval": "4h", "limit": 2 }`:
+
+```json
+{
+  "exchange": "hyperliquid",
+  "coin": "SOL",
+  "interval": "4h",
+  "count": 2,
+  "candles": [
+    { "openTimeIso": "2026-12-27T04:00:00.000Z", "closeTimeIso": "2026-12-27T07:59:59.999Z", "open": 59.791, "high": 60.391, "low": 59.776, "close": 60.244, "volume": 180507.2, "trades": 5858 },
+    { "openTimeIso": "2026-12-27T08:00:00.000Z", "closeTimeIso": "2026-12-27T11:59:59.999Z", "open": 60.25, "high": 60.598, "low": 60.158, "close": 60.323, "volume": 94604.88, "trades": 4033 }
+  ]
+}
+```
+
+`getHyperliquidAccountSummary` with `{ "address": "0x0000000000000000000000000000000000000000" }`:
+
+```json
+{
+  "exchange": "hyperliquid",
+  "address": "0x0000000000000000000000000000000000000000",
+  "accountValueUsd": 586.345049,
+  "totalNotionalPositionUsd": 0,
+  "totalMarginUsedUsd": 0,
+  "withdrawableUsd": 586.345049,
+  "openPositionsCount": 0,
+  "positions": []
+}
+```
 
 ## Supported exchanges and Siebly SDKs
 
@@ -127,17 +333,19 @@ All exchange requests run through typed Node.js/TypeScript SDKs maintained by [S
 | KuCoin | `BTC-USDT` | [`kucoin-api`](https://github.com/sieblyio/kucoin-api) | [docs.siebly.com/kucoin/](https://docs.siebly.com/kucoin/) |
 | Gate.io | `BTC_USDT` | [`gateio-api`](https://github.com/sieblyio/gateio-api) | [docs.siebly.com/gateio/](https://docs.siebly.com/gateio/) |
 | Coinbase | `BTC-USD` | [`coinbase-api`](https://github.com/sieblyio/coinbase-api) | [docs.siebly.com/coinbase/](https://docs.siebly.com/coinbase/) |
-| Kraken | `XBTUSD` | [`@siebly/kraken-api`](https://github.com/sieblyio/kraken-api) | [docs.siebly.com/kraken/](https://docs.siebly.com/kraken/) |
-| HTX | `btcusdt` | [`@siebly/htx-api`](https://github.com/sieblyio/htx-api) | [docs.siebly.com/htx/](https://docs.siebly.com/htx/) |
+| Kraken | `XBTUSD` (response key `XXBTZUSD`) | [`@siebly/kraken-api`](https://github.com/sieblyio/kraken-api) | [docs.siebly.com/kraken/](https://docs.siebly.com/kraken/) |
+| HTX | `btcusdt` (returned upper-cased as `BTCUSDT`) | [`@siebly/htx-api`](https://github.com/sieblyio/htx-api) | [docs.siebly.com/htx/](https://docs.siebly.com/htx/) |
 
 ## Security guidance
 
-This package is strictly read-only and uses public market data endpoints only.
+This package is read-only and uses public market data endpoints only. It never signs requests, never reads API keys from the environment, and cannot place, amend, or cancel orders. `getHyperliquidAccountSummary` reads public account state for an address you pass in.
 
 If you extend this toolset with authenticated account or order-placement tools:
-- Enforce strict IP whitelists on every exchange API key.
-- Grant only the minimum permissions needed for the exact endpoints your agent calls (never enable withdrawal permissions).
+- Enforce strict IP whitelists on every exchange API key, limited to the servers that run your agent.
+- Grant only the minimum permissions needed for the exact endpoints your agent calls. Never enable withdrawal permissions on an agent key.
 - On Hyperliquid, use a dedicated API wallet rather than your main signing key, and keep keys in server-side environment variables only.
+- Test new signed tools on testnet first (the Hyperliquid SDK supports `testnet: true`) before pointing them at mainnet.
+- Keep order placement behind an approval step, and cap order size in your own code before any request is signed.
 
 See [`SECURITY.md`](./SECURITY.md) for reporting details.
 
@@ -145,7 +353,13 @@ See [`SECURITY.md`](./SECURITY.md) for reporting details.
 
 - **One exchange fails in `getCrossExchangeQuotes` or `compareOrderBookDepth`**: Some exchanges apply regional IP restrictions on public endpoints (for example, Binance or Bybit from certain cloud regions). Both tools use `Promise.allSettled` so unaffected exchanges still return live data, and failed venues are reported in `errors[]`. Pass `createCryptoMarketTools({ exchanges: [...] })` to limit queries to venues reachable from your host.
 - **Timeouts on slow hosts**: Increase or decrease `timeoutMs` in `createCryptoMarketTools({ timeoutMs: 15_000 })`. Default is `10_000` ms per exchange call.
-- **Null slippage in `getOrderBookDepth` or `compareOrderBookDepth`**: `buySlippageBps` or `sellSlippageBps` returns `null` when the requested `notionalUsd` exceeds the total USD liquidity available in the loaded order book levels. Increase `depth` (up to `200`) or lower `notionalUsd`.
+- **Null slippage in `getOrderBookDepth` or `compareOrderBookDepth`**: `buySlippageBps` or `sellSlippageBps` returns `null` when the requested `notionalUsd` exceeds the total USD liquidity available in the loaded order book levels. Increase `depth` (up to `200`) or lower `notionalUsd`. On Hyperliquid, KuCoin, and HTX the level count is fixed, so lowering `notionalUsd` is the only option there.
+- **Unknown symbol**: a single-venue `getOrderBookDepth` call throws, for example `Invalid symbol.` on Binance. `getCrossExchangeQuotes` and `compareOrderBookDepth` keep going and list each failed venue in `errors[]` with the exchange message and code, such as `Instrument ID does not exist. (code 51001)` on OKX.
+- **Hyperliquid coin names**: pass the perpetual name as Hyperliquid lists it. Markets priced per 1,000 tokens use a lowercase `k` prefix, for example `kPEPE`; `PEPE` fails with `Unknown Hyperliquid asset "PEPE"`.
+- **USD and USDT quotes mixed**: Coinbase and Kraken books are quoted in USD, the other spot venues in USDT, and Hyperliquid books are perpetual markets. Small `crossVenueDispersionBps` values can reflect the USD/USDT difference as well as venue pricing.
+- **Kraken market names**: Kraken responses use internal pair keys such as `XXBTZUSD`, which is what `market` shows for Kraken rows.
+- **AI SDK versions**: the examples use AI SDK 7 (`tool()` with `inputSchema`, `stopWhen: isStepCount(n)`). AI SDK 7 renamed `stepCountIs` to `isStepCount` and keeps `stepCountIs` as an alias, so older snippets that import `stepCountIs` still compile on version 7.
+- **Calling `execute` directly**: the AI SDK types `execute` as optional, hence the `!` in the manual call above. Every tool in this package defines `execute`.
 
 ## Related tools
 

@@ -1,4 +1,4 @@
-import { streamText, stepCountIs } from "ai";
+import { streamText, isStepCount } from "ai";
 import { createCryptoMarketTools } from "../src/index.js";
 
 /**
@@ -15,7 +15,7 @@ export async function handleCryptoAgentRequest(
       exchanges: ["hyperliquid", "binance", "bybit", "okx", "coinbase", "kraken"],
       timeoutMs: 8_000,
     }),
-    stopWhen: stepCountIs(5),
+    stopWhen: isStepCount(5),
     system:
       "You are a factual crypto market data assistant. Always cite the exact exchange, symbol, and timestamp returned by tools.",
     prompt,

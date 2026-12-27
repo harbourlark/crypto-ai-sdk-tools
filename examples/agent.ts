@@ -1,4 +1,4 @@
-import { generateText, stepCountIs } from "ai";
+import { generateText, isStepCount } from "ai";
 import { createCryptoMarketTools } from "../src/index.js";
 
 /**
@@ -10,7 +10,7 @@ export async function askMarketAgent(model: Parameters<typeof generateText>[0]["
   const result = await generateText({
     model,
     tools: createCryptoMarketTools(),
-    stopWhen: stepCountIs(5),
+    stopWhen: isStepCount(5),
     prompt:
       "Compare live BTC top-of-book spreads across Hyperliquid, Binance, Bybit, OKX, and Coinbase, and report the current Hyperliquid BTC funding rate.",
   });

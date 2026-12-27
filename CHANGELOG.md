@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Expanded the README with a per-tool input and output reference, order book level counts per exchange, example outputs captured from public mainnet endpoints, direct `execute` usage, AI SDK 7 `isStepCount` examples, and extended security and troubleshooting notes.
+- Fixed `errors[]` entries in `getCrossExchangeQuotes` and `compareOrderBookDepth` showing `"[object Object]"` when a Siebly SDK rejected with a plain response object (Binance, OKX, Bitget, Gate.io, Coinbase, Kraken, HTX). Entries now carry the exchange message and code.
+- Unknown symbols on Bybit and KuCoin now fail with a clear "No order book returned" message instead of a `TypeError`.
+
 ## 0.2.0 (2026-12-21)
 
 - Added `compareOrderBookDepth` (and `compareOrderBookDepthTool`) to compare live L2 order book depth and buy/sell execution slippage across up to 10 crypto exchanges in parallel, returning `bestBuyVenue`, `bestSellVenue`, `deepestVenue`, and ranked venue summaries.
