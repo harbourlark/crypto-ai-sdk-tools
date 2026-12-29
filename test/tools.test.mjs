@@ -111,13 +111,13 @@ describe("rankHyperliquidFunding", () => {
 });
 
 describe("createCryptoMarketTools", () => {
-  it("exposes all 8 tools and all 10 active Siebly SDK exchanges", async () => {
+  it("exposes all 10 tools and all 10 active Siebly SDK exchanges", async () => {
     const tools = createCryptoMarketTools({
       exchanges: ["hyperliquid", "binance", "hyperliquid"],
       timeoutMs: -5,
     });
 
-    assert.equal(Object.keys(tools).length, 8);
+    assert.equal(Object.keys(tools).length, 10);
     assert.equal(ALL_EXCHANGES.length, 10);
     assert.equal(EXCHANGE_DESCRIPTORS.length, 10);
 

@@ -26,7 +26,7 @@ npm install crypto-ai-sdk-tools ai zod
                             v
                createCryptoMarketTools(options?)
        +---------------------------------------------------+
-       | 8 Zod-validated read-only market data tools       |
+       | 10 Zod-validated read-only market data tools      |
        | - listSupportedExchanges                          |
        | - getCrossExchangeQuotes (deduped, parallel)      |
        | - getOrderBookDepth (band depth + slippage)       |
@@ -35,6 +35,8 @@ npm install crypto-ai-sdk-tools ai zod
        | - getHyperliquidFundingRates (positive/negative)  |
        | - getHyperliquidCandles                           |
        | - getHyperliquidAccountSummary                    |
+       | - getExchangeCandles (any of 10 exchanges)        |
+       | - compareCrossExchangeCandles (UTC-aligned)       |
        +---------------------------------------------------+
                             |
                             v
@@ -56,7 +58,7 @@ npm run demo
 
 - `npm test` runs the deterministic `node:test` unit test suite covering symbol normalisation, quote/depth math, venue ranking, funding ranking, and Zod schema validation.
 - `npm run demo` calls the exported AI SDK tools live against public mainnet endpoints with no LLM key or exchange API key needed.
-- `npm run smoke` runs a 10-check live mainnet verification suite across all 8 tools and custom options.
+- `npm run smoke` runs an 11-check live mainnet verification suite across all 10 tools and custom options.
 
 ## Usage with Vercel AI SDK
 
@@ -102,7 +104,7 @@ See [`examples/agent.ts`](./examples/agent.ts) and [`examples/nextjs-route.ts`](
 
 ### Individual tools and typed helpers
 
-You can import single tools (`getHyperliquidPerpSnapshotTool`, `getHyperliquidFundingRatesTool`, `getCrossExchangeQuotesTool`, `getOrderBookDepthTool`, `compareOrderBookDepthTool`, `getHyperliquidCandlesTool`, `getHyperliquidAccountSummaryTool`, `listSupportedExchangesTool`) or the underlying typed market helpers (`fetchExchangeOrderBook`, `fetchHyperliquidPerps`, `fetchHyperliquidCandles`, `fetchHyperliquidAccountSummary`, `bookToQuote`, `summarizeDepth`, `rankDepthComparison`, `rankHyperliquidFunding`).
+You can import single tools (`getHyperliquidPerpSnapshotTool`, `getHyperliquidFundingRatesTool`, `getCrossExchangeQuotesTool`, `getOrderBookDepthTool`, `compareOrderBookDepthTool`, `getHyperliquidCandlesTool`, `getHyperliquidAccountSummaryTool`, `listSupportedExchangesTool`, `getExchangeCandlesTool`, `compareCrossExchangeCandlesTool`) or the underlying typed market helpers (`fetchExchangeOrderBook`, `fetchHyperliquidPerps`, `fetchHyperliquidCandles`, `fetchHyperliquidAccountSummary`, `fetchExchangeCandles`, `compareCrossExchangeCandles`, `bookToQuote`, `summarizeDepth`, `rankDepthComparison`, `rankHyperliquidFunding`).
 
 The standalone `*Tool` exports are built with default options (all 10 exchanges, 10,000 ms timeout). Call `createCryptoMarketTools({ exchanges, timeoutMs })` when you need custom options.
 
@@ -158,6 +160,20 @@ Every tool is created with the AI SDK `tool()` helper and a Zod `inputSchema`. I
 
 - **Input**: `coin` (default `"BTC"`), `interval` (one of `1m`, `3m`, `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `8h`, `12h`, `1d`, `3d`, `1w`, `1M`; default `"1h"`), `limit` (integer 1 to 200, default 24).
 - **Output**: `exchange`, `coin`, `interval`, `count`, and `candles[]` with `openTimeIso`, `closeTimeIso`, `open`, `high`, `low`, `close`, `volume`, and `trades`, oldest first. The last bar is the candle still in progress.
+
+### `getExchangeCandles` and `compareCrossExchangeCandles`
+
+These two tools are available when building from source and will be included in the next npm release.
+
+- **Input**: `symbol` (default `"BTC"`), `interval` (one of `1m`, `5m`, `15m`, `1h`, `4h`, `1d`; default `"1h"`), `limit` (integer 1 to 100, default 24), and `closedOnly` (default `true`). Set `closedOnly` to `false` to include the current unfinished candle.
+- `getExchangeCandles` also takes `exchange` (default `"hyperliquid"`). It returns the market, quote currency, UTC window, `candles[]` oldest first, `count`, `missingCandles`, and a `summary`.
+- `compareCrossExchangeCandles` takes an optional `exchanges` array and respects the default exchanges passed to `createCryptoMarketTools()`. It returns `venues[]` with the same summaries and an `errors[]` entry for each failed exchange. Set `includeCandles` to `true` to include each venue's candles.
+- Each candle has `openTimeIso`, `closeTimeIso` (the exclusive end of the interval), `open`, `high`, `low`, `close`, base-asset `volume`, and `closed`. The summary reports the opening, highest, lowest and closing prices, percentage change and range from the first opening price, and total base volume.
+- `alignedComparison` compares the first and last timestamps present on every successful exchange. It includes each venue's price change and its closing price difference from the median in basis points. It is `null` with fewer than two successful exchanges or no shared timestamps.
+
+All intervals start on UTC boundaries. Coinbase 4-hour candles are built from 2-hour candles, and HTX daily candles from 4-hour candles. By default, Hyperliquid returns perpetual markets; its HIP-3 markets, spot pairs and spot indexes can also be queried individually. The other nine exchanges return spot markets: USD on Coinbase and Kraken, and USDT on the rest. Each venue's `quote` field identifies its currency, and Hyperliquid spot, HIP-3 and outcome markets have `quote: null`.
+
+See [`examples/cross-exchange-candles.ts`](./examples/cross-exchange-candles.ts) for a script that calls both tools.
 
 ### `getHyperliquidAccountSummary`
 

@@ -15,8 +15,9 @@ export type ExchangeId = (typeof ALL_EXCHANGES)[number];
 
 export interface CryptoMarketToolsOptions {
   /**
-   * Default subset of exchanges queried by getCrossExchangeQuotes and
-   * compareOrderBookDepth when the caller does not specify an exchanges array.
+   * Default subset of exchanges queried by getCrossExchangeQuotes,
+   * compareOrderBookDepth and compareCrossExchangeCandles when the caller does
+   * not specify an exchanges array.
    * Defaults to all 10 exchanges.
    */
   exchanges?: readonly ExchangeId[];

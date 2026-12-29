@@ -22,6 +22,11 @@ import {
   type ExchangeId,
 } from "./types.js";
 import { resolveHyperliquidAsset } from "./hyperliquid-coins.js";
+import {
+  MARKET_CANDLE_INTERVALS,
+  compareCrossExchangeCandles,
+  fetchExchangeCandles,
+} from "./candles.js";
 
 const exchangeEnum = z.enum(ALL_EXCHANGES);
 
@@ -375,6 +380,71 @@ export function createCryptoMarketTools(options: CryptoMarketToolsOptions = {}) 
     },
   });
 
+  const candleSymbol = z
+    .string()
+    .default("BTC")
+    .describe("Asset or pair, such as BTC, ETH, BTC-USDT, or a Hyperliquid market such as kPEPE, xyz:TSLA or HYPE/USDC.");
+  const marketCandleInterval = z
+    .enum(MARKET_CANDLE_INTERVALS)
+    .default("1h")
+    .describe("Candle interval aligned to UTC.");
+  const marketCandleLimit = z
+    .number()
+    .int()
+    .min(1)
+    .max(100)
+    .default(24)
+    .describe("Number of most recent candle intervals, up to 100.");
+  const closedOnlySchema = z
+    .boolean()
+    .default(true)
+    .describe("True excludes the current unfinished candle. Set to false to include it.");
+
+  const getExchangeCandles = tool({
+    description:
+      "Fetch recent OHLCV candles, oldest first, from any of the 10 supported crypto exchanges, with a summary of price change, range, base volume and missing intervals. Hyperliquid is the default.",
+    inputSchema: z.object({
+      exchange: exchangeEnum.default("hyperliquid"),
+      symbol: candleSymbol,
+      interval: marketCandleInterval,
+      limit: marketCandleLimit,
+      closedOnly: closedOnlySchema,
+    }),
+    execute: async ({ exchange, symbol, interval, limit, closedOnly }) =>
+      readable(() => fetchExchangeCandles(exchange, symbol, { interval, limit, closedOnly, timeoutMs })),
+  });
+
+  const compareCrossExchangeCandlesTool = tool({
+    description:
+      "Compare OHLCV candles and price changes over the same UTC window across up to 10 crypto exchanges: Hyperliquid, Binance, Bybit, OKX, Bitget, KuCoin, Gate.io, Coinbase, Kraken and HTX. Returns summaries by default and reports failed exchanges separately. Hyperliquid uses perpetual markets and the other exchanges use spot markets.",
+    inputSchema: z.object({
+      symbol: candleSymbol,
+      exchanges: z
+        .array(exchangeEnum)
+        .optional()
+        .describe("Optional subset of exchanges to compare. Defaults to all configured exchanges."),
+      interval: marketCandleInterval,
+      limit: marketCandleLimit,
+      closedOnly: closedOnlySchema,
+      includeCandles: z
+        .boolean()
+        .default(false)
+        .describe("Include the individual candles for each exchange as well as the summaries."),
+    }),
+    execute: async ({ symbol, exchanges, interval, limit, closedOnly, includeCandles }) =>
+      readable(() =>
+        compareCrossExchangeCandles({
+          symbol,
+          exchanges: exchanges && exchanges.length > 0 ? dedupeExchanges(exchanges) : defaultExchanges,
+          interval,
+          limit,
+          closedOnly,
+          includeCandles,
+          timeoutMs,
+        }),
+      ),
+  });
+
   return {
     listSupportedExchanges,
     getCrossExchangeQuotes,
@@ -384,6 +454,8 @@ export function createCryptoMarketTools(options: CryptoMarketToolsOptions = {}) 
     getHyperliquidFundingRates,
     getHyperliquidCandles,
     getHyperliquidAccountSummary,
+    getExchangeCandles,
+    compareCrossExchangeCandles: compareCrossExchangeCandlesTool,
   };
 }
 
@@ -399,3 +471,5 @@ export const getHyperliquidPerpSnapshotTool = defaultTools.getHyperliquidPerpSna
 export const getHyperliquidFundingRatesTool = defaultTools.getHyperliquidFundingRates;
 export const getHyperliquidCandlesTool = defaultTools.getHyperliquidCandles;
 export const getHyperliquidAccountSummaryTool = defaultTools.getHyperliquidAccountSummary;
+export const getExchangeCandlesTool = defaultTools.getExchangeCandles;
+export const compareCrossExchangeCandlesTool = defaultTools.compareCrossExchangeCandles;

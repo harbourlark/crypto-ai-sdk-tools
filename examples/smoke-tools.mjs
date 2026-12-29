@@ -81,6 +81,19 @@ async function main() {
     assert.ok(bar.high >= bar.low && bar.open > 0 && bar.close > 0);
   });
 
+  await check("getExchangeCandles and compareCrossExchangeCandles return aligned daily candles", async () => {
+    const single = await runTool(tools.getExchangeCandles, {
+      exchange: "hyperliquid", symbol: "BTC", interval: "1d", limit: 3, closedOnly: true,
+    });
+    assert.equal(single.count, 3);
+    const res = await runTool(tools.compareCrossExchangeCandles, {
+      symbol: "BTC", interval: "1d", limit: 3, closedOnly: true, includeCandles: false,
+    });
+    assert.deepEqual(res.errors, []);
+    assert.equal(res.succeededCount, 10);
+    assert.equal(res.alignedComparison.commonCandles, 3);
+  });
+
   await check("getOrderBookDepth measures live Hyperliquid L2 depth and slippage", async () => {
     const res = await runTool(tools.getOrderBookDepth, {
       exchange: "hyperliquid",

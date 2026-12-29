@@ -18,11 +18,18 @@ npm install crypto-ai-sdk-tools
 - Perpetual snapshots and funding rankings without a coin list include active HIP-3 builder DEX markets and exclude delisted markets.
 - Example: `examples/hyperliquid-symbols.ts` (typecheck with `npm run typecheck:examples`).
 
+## Cross-exchange candles
+
+- `getExchangeCandles`: OHLCV candles from one of the 10 exchanges, defaulting to Hyperliquid.
+- `compareCrossExchangeCandles`: compares UTC-aligned candles across exchanges and returns per-exchange errors.
+- Example: `examples/cross-exchange-candles.ts`.
+
 ## Key Source Files
 
 - `src/tools.ts`: Vercel AI SDK `tool()` definitions with Zod schemas
 - `src/exchanges.ts`: Live adapters backed by all 10 active Siebly TypeScript SDKs
 - `src/hyperliquid-coins.ts`: Hyperliquid symbol resolution for perpetuals, spot pairs, spot indexes and HIP-3 markets
+- `src/candles.ts`: Cross-exchange OHLCV candles and aligned comparisons
 - `src/metrics.ts`: Spread, depth, and funding rate normalisation helpers
 - `src/demo.ts`: Runnable example script
 

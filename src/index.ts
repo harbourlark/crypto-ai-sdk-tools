@@ -1,7 +1,9 @@
 export {
+  compareCrossExchangeCandlesTool,
   compareOrderBookDepthTool,
   createCryptoMarketTools,
   getCrossExchangeQuotesTool,
+  getExchangeCandlesTool,
   getHyperliquidAccountSummaryTool,
   getHyperliquidCandlesTool,
   getHyperliquidFundingRatesTool,
@@ -52,3 +54,17 @@ export {
   type NormalizedCandle,
   type NormalizedOrderBook,
 } from "./types.js";
+
+export {
+  MARKET_CANDLE_INTERVALS,
+  compareCrossExchangeCandles,
+  fetchExchangeCandles,
+  type CandleSummary,
+  type CrossExchangeCandleOptions,
+  type CrossExchangeCandleVenue,
+  type CrossExchangeCandlesResult,
+  type MarketCandle,
+  type MarketCandleInterval,
+  type MarketCandleOptions,
+  type MarketCandleSeries,
+} from "./candles.js";

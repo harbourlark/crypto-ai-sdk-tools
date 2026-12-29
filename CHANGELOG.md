@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added `getExchangeCandles` and `compareCrossExchangeCandles` for UTC-aligned OHLCV candles across all 10 active Siebly SDKs, with closed-candle filtering, gap counts and summaries.
+
 - Hyperliquid `symbol` and `coin` inputs are resolved through the SDK `resolveAsset()` helper, so `KPEPE` and `kpepe` map to `kPEPE`, `PURR/USDC` and `HYPE/USDC` read the spot books (previously the `PURR` and `HYPE` perpetuals), and `XYZ:TSLA` maps to `xyz:TSLA`. Depth summaries and quotes label the resolved market.
 - `getHyperliquidPerpSnapshot` and `getHyperliquidFundingRates` without a coin list now include active HIP-3 builder DEX perpetuals and exclude delisted markets. Named coins are resolved, so `xyz:TSLA` is found on its builder DEX.
 - HIP-3 coins and spot indexes on the other nine exchanges fail with a Hyperliquid-only message. Unknown Hyperliquid coins fail with the accepted name forms instead of the SDK metadata hint. Single-venue tools report SDK failures as readable messages.
